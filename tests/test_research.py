@@ -1708,3 +1708,31 @@ def test_sweep_reads_owner_profiles_in_level_order(tmp_path):
     with research_store.Store(tmp_path) as s:
         assert s.one("SELECT room_id FROM user_rooms WHERE user_id=2")[0] == 5
         assert s.scalar("SELECT COUNT(*) FROM owner_todo") == 0
+
+
+def test_period_ranking_by_year_and_month(tmp_path):
+    """年は月の合計、月はその月だけ。退会した人と、これから先の月は出さない。"""
+    with Store(tmp_path) as s:
+        s.conn.executemany("INSERT INTO users(user_id, name) VALUES (?, ?)", [
+            (1, "一年"), (2, "二年"), (3, "三年"), (4, "未来"), (5, "退会済みユーザー")])
+        s.conn.executemany("INSERT INTO user_month(user_id, month, points) VALUES (?, ?, ?)", [
+            (1, "2020-01", 100), (1, "2020-06", 50),
+            (2, "2020-01", 80), (2, "2020-06", 200),
+            (3, "2020-06", 10),
+            (4, "2099-01", 99999),
+            (5, "2020-01", 50000),
+        ])
+    empty = research.period_ranking(tmp_path)
+    assert empty["period"] is None and empty["rows"] == []
+    assert 2020 in empty["years"] and 2099 not in empty["years"]
+    assert empty["months"]["2020"] == ["2020-01", "2020-06"]
+    year = research.period_ranking(tmp_path, year="2020")
+    assert [(r["user_id"], r["points"], r["rank"]) for r in year["rows"]] == [(2, 280, 1), (1, 150, 2), (3, 10, 3)]
+    june = research.period_ranking(tmp_path, month="2020-06")
+    assert [(r["user_id"], r["points"]) for r in june["rows"]] == [(2, 200), (1, 50), (3, 10)]
+    jan = research.period_ranking(tmp_path, month="2020-01")
+    assert [(r["user_id"], r["points"]) for r in jan["rows"]] == [(1, 100), (2, 80)]
+    with pytest.raises(ValueError):
+        research.period_ranking(tmp_path, year="20")
+    with pytest.raises(ValueError):
+        research.period_ranking(tmp_path, month="2020-13")

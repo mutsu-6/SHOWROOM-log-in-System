@@ -1111,6 +1111,75 @@ def _get_base(state_dir: Path) -> list[Any] | None:
     return hit
 
 
+PERIOD_LIMIT = 300  # 年・月の順位に出す人数 (一覧の上位と同じ)
+
+
+def _period_ok(text: str, month: bool) -> bool:
+    """年は 2026、月は 2026-12。"""
+    if month:
+        return len(text) == 7 and text[4] == "-" and text[:4].isdigit() and text[5:].isdigit() and 1 <= int(text[5:]) <= 12
+    return len(text) == 4 and text.isdigit()
+
+
+def period_ranking(state_dir: Path, year: str | None = None, month: str | None = None,
+                   limit: int = PERIOD_LIMIT) -> dict[str, Any]:
+    """ギフターの順位を、年または月で出す。
+
+    点数は user_month (イベントの貢献ポイントを、イベントが終わった月で足したもの)。
+    年を選ぶとその年の合計、月を選ぶとその月だけ。何も選ばなければ、選べる年と月だけ返す。
+    """
+    if month:
+        if not _period_ok(month, True):
+            raise ValueError("月は 2026-12 のように指定してください")
+        year = None
+    elif year and not _period_ok(year, False):
+        raise ValueError("年は 2026 のように指定してください")
+    limit = max(1, min(500, int(limit)))
+    with Store(state_dir) as s:
+        this = datetime.now(JST).strftime("%Y-%m")
+        # 月の索引で、今までの月だけを読む (これから先の月は出さない)
+        known = [r[0] for r in s.all("SELECT DISTINCT month FROM user_month WHERE month<=? ORDER BY month", (this,))]
+        by_year: dict[str, list[str]] = {}
+        for m in known:
+            by_year.setdefault(m[:4], []).append(m)
+        rows: list[dict[str, Any]] = []
+        period = month or year
+        if month:
+            raw = s.all("""SELECT user_id, points FROM user_month INDEXED BY user_month_points
+                           WHERE month=? AND points>0 ORDER BY points DESC, user_id LIMIT ?""", (month, limit + 40))
+            rows = _period_rows(s, raw, limit)
+        elif year:
+            raw = s.all("""SELECT user_id, SUM(points) AS points FROM user_month INDEXED BY user_month_month
+                           WHERE month>=? AND month<=? AND points>0 GROUP BY user_id
+                           ORDER BY points DESC, user_id LIMIT ?""", (f"{year}-01", f"{year}-12", limit + 40))
+            rows = _period_rows(s, raw, limit)
+    return {"years": [int(y) for y in sorted(by_year, reverse=True)],
+            "months": {y: sorted(ms) for y, ms in by_year.items()},
+            "period": period, "rows": rows, "limit": limit}
+
+
+def _period_rows(s: Store, raw: list[Any], limit: int) -> list[dict[str, Any]]:
+    """退会した人を除き、名前を付けて順位を付ける。"""
+    ids = [int(r["user_id"]) for r in raw]
+    names: dict[int, str] = {}
+    for part in _chunks(ids):
+        marks = ",".join("?" * len(part))
+        names.update({int(r["user_id"]): r["name"] or "" for r in s.all(
+            f"SELECT user_id, name FROM users WHERE user_id IN ({marks})", part)})
+    out = []
+    for r in raw:
+        uid = int(r["user_id"])
+        name = names.get(uid) or ""
+        if name in LEFT_NAMES:
+            continue
+        out.append({"user_id": uid, "name": name or "(名前なし)", "points": int(r["points"])})
+        if len(out) >= limit:
+            break
+    for i, row in enumerate(out, 1):
+        row["rank"] = i
+    return out
+
+
 def analyze(state_dir: Path, support: list[str], limit: int = 300, max_age: float = ANALYSIS_TTL) -> dict[str, Any]:
     """集めた情報をギフターとルームの両方から分析する。
 

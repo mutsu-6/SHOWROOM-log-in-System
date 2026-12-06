@@ -2737,7 +2737,7 @@ function openRecorded(kind, key, label) {
 }
 
 /* ------------------------------------------------------------ 分析 (ギフター・ルームの一覧で使う集計) */
-const research = { data: null, filter: "all", signup: "all", recDays: "0", q: "", selected: null, watch: [], loading: null };
+const research = { data: null, filter: "all", signup: "all", recDays: "0", q: "", period: "", periodData: null, selected: null, watch: [], loading: null };
 const hourText = (hs) => hs && hs.length ? hs.map((h) => `${h}時`).join("・") : "";
 // 分析で見るルーム (前の「応援しているルーム」を、設定ではなく画面でその場で選ぶ。2026-10-20)。この画面を開いた機材に覚えておく
 const view = { key: "", label: "", chosen: false };
@@ -2781,6 +2781,17 @@ $("#r-refresh").addEventListener("click", async () => { try { await loadAnalysis
 const REC_PERIODS = [["0", "記録: すべての期間"], ["1", "記録: 直近 24 時間に送った人"], ["7", "記録: 直近 7 日に送った人"], ["30", "記録: 直近 30 日に送った人"]];
 const recorded = {};  // 期間 → {at, rows, catalog}
 const SIGNUP_YEAR_LIMIT = 100;  // research.SIGNUP_YEAR_LIMIT と同じ (登録した年ごとに、上位とは別に返す人数)
+const periodRank = {};  // 年・月の順位 ("" は選べる年と月だけ)
+const periodYear = (p) => p && p.length >= 4 ? p.slice(0, 4) : "";
+async function loadPeriod(period) {
+  const key = period || "";
+  const hit = periodRank[key];
+  if (hit && Date.now() - hit.at < 60000) return hit.data;
+  const q = !key ? "" : key.length === 4 ? `year=${encodeURIComponent(key)}` : `month=${encodeURIComponent(key)}`;
+  const data = await api(`/api/research/period${q ? `?${q}` : ""}`);
+  periodRank[key] = { at: Date.now(), data };
+  return data;
+}
 async function loadRecorded(days) {
   const hit = recorded[days];
   if (hit && Date.now() - hit.at < 60000) return hit;
@@ -2795,11 +2806,13 @@ async function showGifters(sub) {
   if (sub === "words") { box.innerHTML = wordsSection(); return; }
   if (sub === "heat") { showHeat("gifters", box); return; }
   if (!research.data) box.innerHTML = loadingHtml("集計しています (全ルーム分だと、初めは数十秒かかることがあります)…");
-  let d, rec = null;
+  let d, rec = null, per = null;
   try {
-    [d, rec] = await Promise.all([research.data || loadAnalysis(), loadRecorded(research.recDays).catch(() => null)]);
+    [d, rec, per] = await Promise.all([research.data || loadAnalysis(), loadRecorded(research.recDays).catch(() => null),
+      loadPeriod(research.period)]);
   } catch (e) { box.innerHTML = errorHtml(e); return; }
   if (page.name !== "gifters" || page.arg === "heat" || page.arg === "power") return;
+  research.periodData = per;
   if (noResearch(d) && !(rec && rec.rows.length)) { box.innerHTML = NO_RESEARCH; return; }
   const w = research.watch || [];
   $("#gf-tabs [data-sub=watch]").innerHTML = `気になる${w.length ? `<span class="n">${num(w.length)}</span>` : ""}`;
@@ -2808,7 +2821,7 @@ async function showGifters(sub) {
     box.innerHTML = w.length ? watchTable(w) : `<div class="empty">まだいません。ギフターのページの「☆ 気になる」で印を付けると、ここに並びます (メモも残せます)。</div>`;
     return;
   }
-  box.innerHTML = gifterList(d, rec);
+  box.innerHTML = gifterList(d, rec, per);
   loadPowerFor(d);
 }
 // 一覧の「出てきた時の量」の列: 一覧を出してから、出した人の分だけ読んで描き直す (一覧を開くのを待たせない)
@@ -2838,7 +2851,29 @@ function mergeGifters(d, rec) {
   }
   return [...byId.values()];
 }
-function gifterList(d, rec) {
+function periodFilters(per) {
+  const years = (per && per.years) || [];
+  if (!years.length) return "";
+  const y = periodYear(research.period);
+  const months = y && per.months ? per.months[y] || [] : [];
+  const chip = (attr, v, label, on) => `<button type="button" class="fchip ${on ? "active" : ""}" ${attr}="${esc(v)}">${label}</button>`;
+  let html = `<div class="row" style="margin:0 0 8px"><div class="filters grow" title="イベントの貢献ポイントを、終わった年で並べる">${chip("data-ry", "all", "すべての期間", !research.period)}${years.map((n) => chip("data-ry", String(n), `${n}年`, y === String(n))).join("")}</div></div>`;
+  if (y) html += `<div class="row" style="margin:0 0 8px"><div class="filters grow" title="その年の月。合計は、その年に終わったイベントの分">${chip("data-rm", y, "その年の合計", research.period === y)}${months.map((m) => chip("data-rm", m, `${Number(m.slice(5))}月`, research.period === m)).join("")}</div></div>`;
+  return html;
+}
+function periodTable(per) {
+  const label = per.period.length === 4 ? `${per.period}年` : `${per.period.slice(0, 4)}年${Number(per.period.slice(5))}月`;
+  const q = research.q.trim().toLowerCase();
+  const rows = (per.rows || []).filter((u) => !q || String(u.user_id) === q || String(u.name).toLowerCase().includes(q));
+  return dataTable("gifters", [
+    { label: "順位", num: true, value: (u) => u.rank, html: (u) => num(u.rank) },
+    { label: "ギフター", value: (u) => u.name, html: (u) => `${gifterLink(u.user_id, u.name)} <span class="uid uid-id">ID ${esc(u.user_id)}</span>`, cls: "name" },
+    { label: "この期間の pt", num: true, value: (u) => u.points, html: (u) => `<b>${num(u.points)}</b>` },
+  ], rows, { sort: 2, phone: [0, 1, 2], csvName: `ギフター順位_${label}`, empty: "この期間の貢献ポイントはまだありません",
+    rowAttr: (u) => `class="clickable" data-go="#gifter/${esc(u.user_id)}"`,
+    note: `${label}に終わったイベントの貢献ポイントの多い順 (上位 ${num(per.limit || rows.length)} 人)。有料ギフトの 2.5 倍は、そのイベントの決まりに従った点数です。上の「記録したギフト」や登録時期の絞り込みは、すべての期間の一覧にだけ効きます` });
+}
+function gifterList(d, rec, per) {
   const all = d.mode === "all", period = research.recDays !== "0";
   const q = research.q.trim().toLowerCase();
   const rows = mergeGifters(d, rec).filter((u) => {
@@ -2861,8 +2896,13 @@ function gifterList(d, rec) {
     : stat(num(d.candidate_count), "誘導の候補 (人)") + stat(num(d.fan_count), "見るルームのギフター (人)") + stat(num(d.gifter_count), "分かったギフター (人)")}
     ${stat(num(recCount), period ? `${esc(REC_PERIODS.find(([v]) => v === research.recDays)[1].replace("記録: ", ""))} (記録)` : "記録したギフトの送り主 (人)")}</div>${SCOPE_NOTE}`;
   if (rec && !rec.catalog) html += `<div class="hint">ギフトのポイント表をまだ取得できていないため、記録したギフトのポイントが 0 になっています (視聴かギフト記録を始めると取得します)。</div>`;
+  html += periodFilters(per);
   html += `<div class="row" style="margin:8px 0"><div class="filters grow" id="r-filters">${R_FILTERS.map(([f, l]) => `<button type="button" class="fchip ${research.filter === f ? "active" : ""}" data-rf="${f}">${l}</button>`).join("")}</div></div>
     <div class="row" style="margin:0 0 8px"><input type="search" id="r-q" class="grow" placeholder="この一覧を名前・ユーザー ID で絞り込む" value="${esc(research.q)}">${periodSelect}${signupSelect}</div>`;
+  if (research.period) {
+    html += per && per.period === research.period ? periodTable(per) : loadingHtml("この期間の順位を読み込んでいます…");
+    return html;
+  }
   const cols = [
     { label: "ギフター", value: (u) => u.name, html: (u) => `${gifterLink(u.user_id, u.name)} <span class="uid uid-id">ID ${esc(u.user_id)}</span>${u.rec_only ? ' <span class="tag info" title="集めたランキング (上位 30 人・100 人) には出ていない、または上位に入っていない人">記録だけ</span>' : ""}`, cls: "name" },
     ...(all ? [{ label: "分かった pt", num: true, value: (u) => u.other_points, html: (u) => `<b>${num(u.other_points)}</b>` }]
@@ -2909,6 +2949,17 @@ function watchTable(w) {
   ], w, { sort: 5, csvName: "気になるギフター", rowAttr: (u) => `class="clickable" data-go="#gifter/${esc(u.user_id)}"` });
 }
 $("#gf-body").addEventListener("click", (ev) => {
+  const y = ev.target.closest("[data-ry]");
+  if (y) {
+    const next = y.dataset.ry === "all" ? "" : y.dataset.ry;
+    if (next !== research.period) { research.period = next; delete DT.gifters; showGifters("list"); }
+    return;
+  }
+  const m = ev.target.closest("[data-rm]");
+  if (m) {
+    if (m.dataset.rm !== research.period) { research.period = m.dataset.rm; delete DT.gifters; showGifters("list"); }
+    return;
+  }
   const f = ev.target.closest("[data-rf]");
   if (f) { research.filter = f.dataset.rf; delete DT.gifters; redrawGifters(); }
 });
@@ -2917,7 +2968,7 @@ $("#gf-body").addEventListener("click", (ev) => {
 function redrawGifters() {
   const d = research.data, rec = recorded[research.recDays];
   if (!d || !rec || page.name !== "gifters") { showGifters("list"); return; }
-  $("#gf-body").innerHTML = gifterList(d, rec);
+  $("#gf-body").innerHTML = gifterList(d, rec, research.periodData);
 }
 $("#gf-body").addEventListener("change", (ev) => {
   if (ev.target.id === "r-signup") { research.signup = ev.target.value; redrawGifters(); }
@@ -2938,7 +2989,7 @@ $("#gf-body").addEventListener("input", (ev) => {
     const box = $("#gf-body [data-dt=gifters]"), d = research.data, rec = recorded[research.recDays];
     if (!box || !d) return;
     const tmp = document.createElement("div");
-    tmp.innerHTML = gifterList(d, rec);
+    tmp.innerHTML = gifterList(d, rec, research.periodData);
     const fresh = tmp.querySelector("[data-dt=gifters]");
     if (fresh) box.replaceWith(fresh);
   }, 200);
