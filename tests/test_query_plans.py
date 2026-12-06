@@ -379,6 +379,18 @@ def test_heatmaps_do_not_read_whole_tables(traced):
     check(traced, run)
 
 
+def test_period_ranking_uses_indexes(traced):
+    """年・月の順位は、user_month と users を全部読まない。"""
+    def run(d):
+        with Store(d) as s:
+            s.conn.execute("INSERT INTO users(user_id, name) VALUES (1, 'a')")
+            s.conn.execute("INSERT INTO user_month(user_id, month, points) VALUES (1, '2020-06', 10)")
+        research.period_ranking(d)
+        research.period_ranking(d, year="2020")
+        research.period_ranking(d, month="2020-06")
+    check(traced, run)
+
+
 def test_news_does_not_read_whole_tables(traced):
     from showroom_keeper import news
 
