@@ -28,7 +28,10 @@ def _db(tmp_path):
         s.set_meta("user_month_upto", True)  # 月の量を、貢献ランキングを入れるたびに足す
         s.upsert_rooms([{"room_id": r, "key": f"k{r}", "name": f"ルーム{r}"} for r in range(1, 5)], "live", NOW)
         # 7 は ルーム1 の推し (接戦で毎回大きく出す)。8 は ルーム2 が推しで、ルーム1 には少しだけ (付き合い投げ)
-        for i, days in enumerate((40, 70, 100, 130, 160)):
+        # 終わりの日は 32 日以上あける。30 日おきだと、月の長さによっては 2 回が同じ月になり、活動した月が 1 つ減る。
+        # いちばん新しい回は 31 日前 (今の月は途中なので、活動した月に入らない。31 日より新しいと今の月に入る日がある)。
+        # 最近 90 日に 2 回 (31・63 日前)、その前の 90 日に 3 回 (96・128・160 日前)。境界の 90 日・180 日には乗せない
+        for i, days in enumerate((31, 63, 96, 128, 160)):
             _event(s, 10 + i, days, [(1, 100_000, [(7, 60_000), (8, 500), (9, 100)]), (2, 95_000, [(8, 50_000), (9, 200)]),
                                      (3, 20_000, [(9, 300)] + [(1000 + k, 10) for k in range(30)])])
     return tmp_path
@@ -127,7 +130,7 @@ def test_running_event_counts_toward_spent_but_not_firepower(tmp_path):
         gs.build_rounds(s, NOW)
         st = gs.compute(s, 7, NOW)
     assert st["fire"] == 60_000 and st["max_out"] == 60_000 and st["fire_rounds"] == 5  # 5,000 は火力の回に入らない
-    # 最近 90 日は 40・70 日前に終わった回、その前の 90 日は 100・130・160 日前の回。終わっていない回は入らない
+    # 最近 90 日は 31・63 日前に終わった回、その前の 90 日は 96・128・160 日前の回。終わっていない回は入らない
     assert st["recent90"] == 120_000 and st["prev90"] == 180_000 and st["max_out_rounds"] == 5
     assert st["recent90_rounds"] == 2 and st["prev90_rounds"] == 3
 
