@@ -84,6 +84,142 @@ def merge(recorded: list[dict[str, Any]], api: list[dict[str, Any]]) -> list[dic
     return sorted(out, key=lambda g: g["at"])
 
 
+PAIR_SEC = 2  # この秒数以内の、同じ人・同じギフトは 1 回の送信とみなす (merge と同じ)
+
+
+def _gift_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """個数を数える行だけ残す。"""
+    out = []
+    for g in rows:
+        try:
+            out.append({"user_id": int(g["user_id"]), "gift_id": int(g["gift_id"]), "at": int(g["at"]),
+                        "num": int(g.get("num") or 0), "name": g.get("name") or ""})
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+def _clusters(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """同じ人・同じギフトで、2 秒以内に続いた送信の個数を足す。"""
+    groups: dict[tuple[int, int], list[dict[str, Any]]] = {}
+    for g in rows:
+        groups.setdefault((g["user_id"], g["gift_id"]), []).append(g)
+    out = []
+    for (uid, gid), items in groups.items():
+        items.sort(key=lambda g: g["at"])
+        cur: dict[str, Any] | None = None
+        for g in items:
+            if cur is not None and g["at"] - cur["end"] <= PAIR_SEC:
+                cur["end"] = g["at"]
+                cur["num"] += g["num"]
+                cur["sends"] += 1
+            else:
+                if cur is not None:
+                    out.append(cur)
+                cur = {"user_id": uid, "gift_id": gid, "at": g["at"], "end": g["at"], "num": g["num"], "sends": 1}
+        if cur is not None:
+            out.append(cur)
+    return out
+
+
+def _pair(recorded: list[dict[str, Any]], api: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """記録と公式の履歴を、人・ギフト・2 秒以内で 1 対 1 に結ぶ。戻り値は (食い違い, 記録だけ, 公式だけ)。"""
+    api_clusters = _clusters(api)
+    used: set[int] = set()
+    conflicts: list[dict[str, Any]] = []
+    only_recorded: list[dict[str, Any]] = []
+    for rec in _clusters(recorded):
+        best: int | None = None
+        best_d: int | None = None
+        for j, ap in enumerate(api_clusters):
+            if j in used or ap["user_id"] != rec["user_id"] or ap["gift_id"] != rec["gift_id"]:
+                continue
+            if rec["at"] - PAIR_SEC <= ap["end"] and ap["at"] - PAIR_SEC <= rec["end"]:
+                d = abs(rec["at"] - ap["at"])
+                if best_d is None or d < best_d:
+                    best, best_d = j, d
+        if best is None:
+            only_recorded.append(rec)
+            continue
+        used.add(best)
+        ap = api_clusters[best]
+        if ap["num"] != rec["num"]:
+            conflicts.append({"user_id": rec["user_id"], "gift_id": rec["gift_id"], "at": rec["at"],
+                              "recorded": rec["num"], "api": ap["num"]})
+    only_api = [ap for j, ap in enumerate(api_clusters) if j not in used]
+    return conflicts, only_recorded, only_api
+
+
+def count_check(recorded: list[dict[str, Any]], api: list[dict[str, Any]],
+                catalog: dict[int, dict[str, Any]] | None = None) -> dict[str, Any]:
+    """個数を出す前の 3 つの照合。3 つが合うまで、個数とポイントは出さない。
+
+    1. 送信ごとの個数の合計と、人ごとに足した個数の合計
+    2. 個数 × 1 個のポイントの合計と、人ごとのポイントの合計
+    3. 記録と SHOWROOM の公式の履歴 (gift_log) を、人・ギフト・2 秒以内でそろえた個数
+    """
+    catalog = catalog or {}
+    rows = _gift_rows(recorded)
+    piece_sum = sum(g["num"] for g in rows)
+    ranking = summarize(rows, catalog)
+    person_sum = sum(int(u["count"]) for u in ranking)
+    person_points = sum(int(u["points"]) for u in ranking)
+
+    def one_point(gift_id: int) -> int:
+        info = catalog.get(gift_id) or {}
+        return int(info.get("point") or 0)
+
+    point_sum = sum(one_point(g["gift_id"]) * g["num"] for g in rows)
+    same_pieces = piece_sum == person_sum
+    same_points = point_sum == person_points
+    api_rows = _gift_rows(api)
+    conflicts, only_recorded, only_api = _pair(rows, api_rows)
+    if api_rows:
+        api_min = min(g["at"] for g in api_rows)
+        api_max = max(g["at"] for g in api_rows)
+        inside = [c for c in only_recorded if api_min - PAIR_SEC <= c["at"] <= api_max + PAIR_SEC]
+        covered = {id(c) for c in inside}
+        outside = [c for c in only_recorded if id(c) not in covered]
+    else:
+        inside, outside = [], list(only_recorded)
+    source_ok = not conflicts and not only_api and not inside and not outside and (bool(api_rows) or not rows)
+    if not rows and not api_rows:
+        source_detail = "記録も公式の履歴もありません"
+    elif not api_rows:
+        source_detail = "公式の履歴が無いので、記録だけでは個数を出さない"
+    elif source_ok:
+        source_detail = "記録と公式の履歴の個数は同じ"
+    else:
+        parts = []
+        if conflicts:
+            parts.append(f"個数の違う送信が {len(conflicts)} 件")
+        if only_api:
+            parts.append(f"記録に無い公式の履歴が {len(only_api)} 件")
+        if inside:
+            parts.append(f"公式の履歴に無い記録が {len(inside)} 件")
+        if outside:
+            parts.append(f"公式の履歴が届いていない記録が {len(outside)} 件")
+        source_detail = "。".join(parts) + "。個数は出さない"
+    ok = same_pieces and same_points and source_ok
+    return {
+        "ok": ok,
+        "pieces": piece_sum if ok else None,
+        "sends": len(rows) if ok else None,
+        "points": point_sum if ok else None,
+        "people": len(ranking) if ok else None,
+        "checks": [
+            {"name": "人ごとの合計", "ok": same_pieces,
+             "detail": "送信ごとの個数の合計と、人ごとに足した個数の合計は同じ" if same_pieces
+             else "送信ごとの個数の合計と、人ごとに足した個数の合計が違う。個数は出さない"},
+            {"name": "ポイント", "ok": same_points,
+             "detail": "個数 × 1 個のポイントの合計と、人ごとのポイントの合計は同じ" if same_points
+             else "個数から出したポイントと、人ごとのポイントの合計が違う。個数は出さない"},
+            {"name": "記録と公式の履歴", "ok": source_ok, "detail": source_detail},
+        ],
+        "conflicts": conflicts[:20],
+    }
+
+
 def summarize(gifts: list[dict[str, Any]], catalog: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
     """リスナーごとの合計ポイント・個数・回数・内訳。ポイントの多い順。"""
     users: dict[Any, dict[str, Any]] = {}
@@ -211,15 +347,16 @@ def room_report(state_dir: Path, room_key: str, hours: float | None = None, user
            if not since or g["at"] >= since]
     gifts = merge(recorded, api)
     catalog = fetch_catalog(room_id)
+    check = count_check(recorded, api, catalog)  # 3つの照合が合うまで、個数は出さない
     _remember({room_key: (name, room_id)}, state_dir)
     period = ("記録のすべて" if all_records else f"直近 {hours:g} 時間" if hours else
               f"今回の配信 ({datetime.fromtimestamp(since, JST):%m/%d %H:%M} 開始)" if since else "記録のすべて")
     report: dict[str, Any] = {
         "room": room_key, "name": name, "is_live": bool(status.get("is_live")), "period": period,
-        "recorded": len(recorded), "api": len(api), "total": len(gifts),
+        "recorded": len(recorded), "api": len(api), "total": len(gifts), "check": check,
         "ranking": [_rank_row(u) for u in summarize(gifts, catalog)],
-        "recent": [{"at": g["at"], "user_id": g["user_id"], "name": g["name"], "gift": gift_label(catalog, g["gift_id"]),
-                    "num": g["num"]} for g in reversed(gifts[-200:])],
+        "recent": [{"at": g["at"], "user_id": g["user_id"], "name": g["name"], "gift_id": g["gift_id"],
+                    "gift": gift_label(catalog, g["gift_id"]), "num": g["num"]} for g in reversed(gifts[-200:])],
     }
     if user:
         report["user"] = {"query": user, "users": user_history(gifts, catalog, user)}
@@ -235,6 +372,12 @@ def show(state_dir: Path, room_key: str, hours: float | None, top: int, log_line
         return 1
     if user:
         print(f"🎁 {r['name']} — 「{user}」のギフト履歴 ({r['period']})")
+        if not r["check"]["ok"]:
+            print("   個数は出していません")
+            for c in r["check"]["checks"]:
+                if not c["ok"]:
+                    print(f"   合わない: {c['name']}。{c['detail']}")
+            return 0
         if not r["user"]["users"]:
             print(f"   「{user}」に当てはまるリスナーのギフトはありません")
         for u in r["user"]["users"]:
@@ -242,9 +385,16 @@ def show(state_dir: Path, room_key: str, hours: float | None, top: int, log_line
         return 0
     print(f"🎁 {r['name']} のギフト履歴 — {r['period']}")
     print(f"   記録 {r['recorded']} 件 + API {r['api']} 件 (重複除外後 {r['total']} 件)")
+    check = r["check"]
+    for c in check["checks"]:
+        print(f"   {'合った' if c['ok'] else '合わない'}: {c['name']}。{c['detail']}")
+    if not check["ok"]:
+        print("   個数は出していません")
+        return 0
     if not r["total"]:
         print("   ギフトはありません")
         return 0
+    print(f"   個数 {check['pieces']:,} / {check['points']:,} pt / {check['people']} 人")
     print(f"\n【リスナー別ランキング】 上位 {top} 人")
     for i, u in enumerate(r["ranking"][:top], 1):
         items = "、".join(f"{k}×{v}" for k, v in u["items"][:3])

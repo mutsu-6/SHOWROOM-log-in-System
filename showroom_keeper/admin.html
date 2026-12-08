@@ -1242,18 +1242,19 @@ const legend = `<div class="legend"><span><i style="background:var(--accent)"></
 
 function rankingTable(rows, opts = {}) {
   if (!rows.length) return `<div class="empty">ギフトはありません</div>`;
+  const hold = opts.hideNumbers ? "未確定" : "";
   return `<div class="table-wrap"><table>
     <thead><tr><th>#</th><th>リスナー</th><th class="num">合計 pt ${RAW_PT}</th><th class="num ph-hide">有料</th><th class="num ph-hide">無料</th><th class="num ph-hide">個数</th><th class="num ph-hide">回数</th><th class="ph-hide">${opts.rooms ? "ルーム" : "内訳"}</th></tr></thead>
     <tbody>${rows.map((u, i) => `<tr>
       <td class="rank">${i + 1}</td>${userCell(u)}
-      <td class="num"><b>${num(u.points)}</b>${splitBar(u)}</td><td class="num ph-hide">${num(u.paid_points)}</td><td class="num ph-hide">${num(u.free_points)}</td>
-      <td class="num ph-hide">${num(u.count)}</td><td class="num ph-hide">${num(u.times)}</td>
-      <td class="ph-hide">${opts.rooms ? esc(roomsText(u.rooms)) : esc((u.items || []).slice(0, 3).map(([k, v]) => `${k}×${v}`).join("、"))}</td>
+      <td class="num">${hold || `<b>${num(u.points)}</b>${splitBar(u)}`}</td><td class="num ph-hide">${hold || num(u.paid_points)}</td><td class="num ph-hide">${hold || num(u.free_points)}</td>
+      <td class="num ph-hide">${hold || num(u.count)}</td><td class="num ph-hide">${hold || num(u.times)}</td>
+      <td class="ph-hide">${hold ? "" : opts.rooms ? esc(roomsText(u.rooms)) : esc((u.items || []).slice(0, 3).map(([k, v]) => `${k}×${v}`).join("、"))}</td>
     </tr>`).join("")}</tbody></table></div>${colsBtn}`;
 }
 const roomsText = (rooms) => (rooms || []).slice(0, 3).join("、") + ((rooms || []).length > 3 ? ` ほか ${rooms.length - 3}` : "");
 
-function userBlock(users, official) {
+function userBlock(users, official, hideNumbers) {
   let html = "";
   if (!users.length && !(official && official.length)) return `<div class="empty">当てはまるリスナーのギフトはありません</div>`;
   for (const u of users) {
@@ -1261,15 +1262,15 @@ function userBlock(users, official) {
     html += `<div class="card" style="margin-top:14px">
       <div class="card-head"><div><div class="card-title">${esc(u.names.join(" / "))}</div><div class="card-key">ユーザー ID ${esc(u.user_id)}</div></div></div>
       <div class="summary">
-        <div class="stat"><div class="v">${num(t.points)} pt</div><div class="l">合計 ${RAW_PT} (有料 ${num(t.paid_points)} / 無料 ${num(t.free_points)})</div></div>
-        <div class="stat"><div class="v">${num(t.count)}</div><div class="l">個数</div></div>
-        <div class="stat"><div class="v">${num(t.times)}</div><div class="l">回数</div></div>
+        <div class="stat"><div class="v">${hideNumbers ? "未確定" : `${num(t.points)} pt`}</div><div class="l">合計 ${RAW_PT}${hideNumbers ? "" : ` (有料 ${num(t.paid_points)} / 無料 ${num(t.free_points)})`}</div></div>
+        <div class="stat"><div class="v">${hideNumbers ? "未確定" : num(t.count)}</div><div class="l">個数</div></div>
+        <div class="stat"><div class="v">${hideNumbers ? "未確定" : num(t.times)}</div><div class="l">回数</div></div>
       </div>
       <h3>日別</h3>
-      <div class="chips">${u.days.map((d) => `<span class="chip">${esc(d.day)}　${num(d.points)} pt</span>`).join("")}</div>
+      <div class="chips">${u.days.map((d) => `<span class="chip">${esc(d.day)}${hideNumbers ? "" : `　${num(d.points)} pt`}</span>`).join("")}</div>
       <h3>履歴</h3>
       <div class="table-wrap"><table><thead><tr><th>日時</th><th>ギフト</th><th class="num">個数</th><th class="num">pt</th>${u.history.some((h) => h.room) ? "<th>ルーム</th>" : ""}</tr></thead>
-      <tbody>${u.history.slice().reverse().map((h) => `<tr><td>${tm(h.at, true)}</td><td>${esc(h.gift)}</td><td class="num">${num(h.num)}</td><td class="num">${num(h.points)}</td>${h.room ? `<td>${esc(h.room)}</td>` : (u.history.some((x) => x.room) ? "<td></td>" : "")}</tr>`).join("")}</tbody></table></div>
+      <tbody>${u.history.slice().reverse().map((h) => `<tr><td>${tm(h.at, true)}</td><td>${esc(h.gift)}</td><td class="num">${hideNumbers ? "未確定" : num(h.num)}</td><td class="num">${hideNumbers ? "未確定" : num(h.points)}</td>${h.room ? `<td>${esc(h.room)}</td>` : (u.history.some((x) => x.room) ? "<td></td>" : "")}</tr>`).join("")}</tbody></table></div>
     </div>`;
   }
   if (official) {
@@ -1308,15 +1309,28 @@ async function loadGifts() {
   }
 }
 
+function countNote(r) {
+  const c = r.check;
+  if (!c || !c.checks) return "";
+  const lines = c.checks.map((x) => `${x.ok ? "合った" : "合わない"}: ${esc(x.name)}。${esc(x.detail)}`).join("<br>");
+  if (c.ok) return `<div class="hint">個数の照合は 3 つとも合いました。個数 ${num(c.pieces)}、${num(c.points)} pt、${num(c.people)} 人。</div>`;
+  return `<div class="hint">個数は出していません。<br>${lines}</div>`;
+}
+function pieceCell(g, check) {
+  if (!check || check.ok) return num(g.num);
+  const hit = (check.conflicts || []).find((x) => x.user_id === g.user_id && x.gift_id === g.gift_id && Math.abs(x.at - g.at) <= 2);
+  return hit ? `記録 ${num(hit.recorded)} / 公式 ${num(hit.api)}` : "未確定";
+}
 function renderRoomGifts(r) {
+  const hide = !(r.check && r.check.ok);
   let html = `<div class="summary">
     <div class="stat"><div class="v">${esc(r.name)}</div><div class="l">${esc(r.period)}${r.is_live ? "・配信中" : ""}</div></div>
-    <div class="stat"><div class="v">${num(r.total)}</div><div class="l">ギフト (記録 ${num(r.recorded)} + API ${num(r.api)}、重複除外後)</div></div>
-    <div class="stat"><div class="v">${num(r.ranking.length)}</div><div class="l">リスナー</div></div>
-  </div>`;
-  if (r.user) return html + `<h3>「${esc(r.user.query)}」の履歴</h3>` + userBlock(r.user.users);
-  html += `<div class="row"><h3 style="flex:1">リスナー別ランキング</h3>${legend}</div>` + rankingTable(r.ranking.slice(0, 100));
-  const rows = r.recent.map((g, i) => `<tr ${i >= 20 ? "hidden data-more" : ""}><td>${tm(g.at, true)}</td>${userCell(g)}<td>${esc(g.gift)}</td><td class="num">${num(g.num)}</td></tr>`).join("");
+    <div class="stat"><div class="v">${hide ? "未確定" : num(r.total)}</div><div class="l">ギフト (記録 ${num(r.recorded)} + API ${num(r.api)}、重複除外後)</div></div>
+    <div class="stat"><div class="v">${hide ? "未確定" : num(r.ranking.length)}</div><div class="l">リスナー</div></div>
+  </div>` + countNote(r);
+  if (r.user) return html + `<h3>「${esc(r.user.query)}」の履歴</h3>` + userBlock(r.user.users, null, hide);
+  html += `<div class="row"><h3 style="flex:1">リスナー別ランキング</h3>${legend}</div>` + rankingTable(r.ranking.slice(0, 100), { hideNumbers: hide });
+  const rows = r.recent.map((g, i) => `<tr ${i >= 20 ? "hidden data-more" : ""}><td>${tm(g.at, true)}</td>${userCell(g)}<td>${esc(g.gift)}</td><td class="num">${pieceCell(g, r.check)}</td></tr>`).join("");
   html += `<h3>最近のギフト</h3>` + (r.recent.length ? `<div class="table-wrap"><table><thead><tr><th>日時</th><th>リスナー</th><th>ギフト</th><th class="num">個数</th></tr></thead>
     <tbody>${rows}</tbody></table></div>` + (r.recent.length > 20 ? `<div class="row" style="margin-top:8px"><button class="btn small" data-more-btn>さらに表示 (${num(r.recent.length - 20)} 件)</button></div>` : "")
     : `<div class="empty">ギフトはありません</div>`);

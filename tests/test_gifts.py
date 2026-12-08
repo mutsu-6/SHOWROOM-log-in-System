@@ -1,4 +1,4 @@
-from showroom_keeper.gifts import from_api_log, load_recorded, merge, record_gift, summarize
+from showroom_keeper.gifts import count_check, from_api_log, load_recorded, merge, record_gift, summarize
 
 CATALOG = {1: {"gift_name": "星", "point": 1}, 100: {"gift_name": "花火", "point": 100}}
 
@@ -18,6 +18,47 @@ def test_merge_removes_duplicates_between_record_and_api():
     ])
     merged = merge(recorded, api)
     assert [(g["user_id"], g["at"]) for g in merged] == [(9, 900), (7, 1000)]
+
+
+def test_count_check_withholds_a_number_until_three_counts_agree():
+    """個数は、人ごとの合計・ポイント・公式の履歴が合うまで出さない。"""
+    catalog = {100: {"gift_name": "花火", "point": 500, "free": False}}
+    recorded = [
+        {"at": 1000, "user_id": 7, "name": "A", "gift_id": 100, "num": 1},
+        {"at": 2000, "user_id": 7, "name": "A", "gift_id": 100, "num": 1},
+    ]
+    # 公式の履歴は各 2 個。記録の 1 個とは違うので、1 とも 2 とも出さない
+    disagreed = count_check(recorded, [
+        {"at": 1000, "user_id": 7, "name": "A", "gift_id": 100, "num": 2},
+        {"at": 2001, "user_id": 7, "name": "A", "gift_id": 100, "num": 2},
+    ], catalog)
+    assert disagreed["ok"] is False and disagreed["pieces"] is None and disagreed["points"] is None
+    assert disagreed["conflicts"] == [
+        {"user_id": 7, "gift_id": 100, "at": 1000, "recorded": 1, "api": 2},
+        {"user_id": 7, "gift_id": 100, "at": 2000, "recorded": 1, "api": 2},
+    ]
+    # 2 秒以内の 1 個 + 1 個は、公式の 2 個と合う
+    burst = count_check(
+        [{"at": 1000, "user_id": 7, "name": "A", "gift_id": 100, "num": 1},
+         {"at": 1001, "user_id": 7, "name": "A", "gift_id": 100, "num": 1}],
+        [{"at": 1000, "user_id": 7, "name": "A", "gift_id": 100, "num": 2}], catalog)
+    assert burst["ok"] is True and (burst["pieces"], burst["points"], burst["sends"], burst["people"]) == (2, 1000, 2, 1)
+    # 公式の履歴が期間を覆っていて個数も同じなら、その個数を出す
+    agreed = count_check(recorded, [
+        {"at": 1000, "user_id": 7, "name": "A", "gift_id": 100, "num": 1},
+        {"at": 2000, "user_id": 7, "name": "A", "gift_id": 100, "num": 1},
+    ], catalog)
+    assert agreed["ok"] is True and agreed["pieces"] == 2 and agreed["points"] == 1000
+    # 公式の履歴だけにある送信は、記録が足りないので出さない
+    missing = count_check(recorded[:1], [
+        {"at": 1000, "user_id": 7, "gift_id": 100, "num": 1},
+        {"at": 2000, "user_id": 8, "gift_id": 100, "num": 1},
+    ], catalog)
+    assert missing["ok"] is False and missing["pieces"] is None
+    # 公式の履歴が無い、または届いていない時間の記録だけでは出さない
+    assert count_check(recorded, [], catalog)["pieces"] is None
+    empty = count_check([], [], catalog)
+    assert empty["ok"] is True and empty["pieces"] == 0
 
 
 def test_summarize_ranks_by_points():
