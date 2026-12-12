@@ -292,3 +292,18 @@ def test_part_averages_known_months():
     assert gs._part([None, 2.0, 4.0]) == 9.0 and gs._part([None, None]) is None
 
 
+
+
+def test_overall_is_recent_months_weighted_by_age(tmp_path):
+    """総合力 (式 3) は、直近 12 か月の月の量を古いほど軽く足したもの (1 か月で重み半分)。前の式の値は「出てきた時の量」に残す。"""
+    from showroom_keeper.gifter_analysis import _add, last_month
+
+    d = _db(tmp_path)
+    _run_all(d)
+    with Store(d) as s:
+        st = gs.read(s, 7)
+        month = last_month(NOW)
+        totals = {r[0]: r[1] for r in s.all("SELECT month, points FROM user_month WHERE user_id=7")}
+    want = round(sum(totals.get(_add(month, -k), 0) * 0.5 ** k for k in range(gs.MONTHS)))
+    assert st["formula"] == gs.FORMULA == 3 and st["overall"] == want and want > 0
+    assert "ready_amount" in st and st["ready_amount"] >= 0

@@ -881,7 +881,7 @@ const loadAcc = () => ACC ? Promise.resolve(ACC) : api("/api/backtest").then((d)
 // 答え合わせの結果は、作った時の名前のまま残っているので、前の名前を使っていた予測は画面で名前を置き換える (再設計の ③)
 const ACC_NAMES = {
   status_fire: ["本気の 1 回の量 (前: ステータスの火力)"], status_overall: ["出てきた時の量 (前: 次の勝負の見込み量・総合力)"],
-  status_order: ["出てきた時の量の並び (前: 見込み量の並び・総合力の並び)", "出てきた時の量の多い人ほど、次の 30 日に多く出すか (2 人を選んだ時に、多い方が当たる割合。でたらめなら 50%)"],
+  status_order: ["今の強さの並び (前: 出てきた時の量の並び・見込み量の並び)", "今の強さの多い人ほど、次の 30 日に多く出すか (2 人を選んだ時に、多い方が当たる割合。でたらめなら 50%)"],
   status_state: ["最近の様子 (前: ステータスの状態)", "上り調子・安定・送らずファンのまま・送らずファンからも外れた・3 か月見えない が、次の 3 か月に言ったとおりになるか"],
   power_forecast: ["出せる量の今月の予想 (前: 戦力の今月の予想)"], power_upper: ["出せる量の「大きな勝負なら」 (前: 戦力の「大きな勝負なら」)"],
   psyche_range: ["気持ちの移り変わりの見込みの幅 (前: 心のカルテ)"], psyche_appear: ["気持ちの移り変わりの出てくる見込み (前: 心のカルテ)"],
@@ -2000,8 +2000,9 @@ const TERMS = {
   "心": ["最近の様子", "最近", "最近増えているか・出しすぎていないか"],
   "経歴": ["これまでの記録", "記録", "どれだけ長く・何回勝負に出てきたか"],
   "相性": ["場面ごとの違い", "場面", "大会などの場面で、ふだんとどう違うか"],
-  "総合力": ["出てきた時の量", "出た時の量", "次の勝負に出てきたら出せる量。出てくるかは入っていない (予測ではない)。本気の 1 回の量と今月の残りの小さい方 × 最近の様子の係数 × 選び方の係数 (pt。係数は確かめていない仮の値)。前の名前: 次の勝負の見込み量"],
-  "ランク": ["出てきた時の量の段階", "段階", "出てきた時の量の上から 1% が S・5% が A・20% が B・50% が C、それより下が D"],
+  "総合力": ["今の強さ", "強さ", "直近 12 か月の月の貢献 pt を、古い月ほど軽く足したもの (1 か月前は半分、2 か月前は 4 分の 1…)。写しの採点で、次の月に多く送る人の並びの当たりが 78% (前の式は 56%)。前の名前: 出てきた時の量・総合力"],
+  "出てきた時の量": ["出てきた時の量", "出た時の量", "次の勝負に出てきたら出せる量。出てくるかは入っていない (予測ではない)。本気の 1 回の量と今月の残りの小さい方 × 最近の様子の係数 × 選び方の係数 (pt。係数は確かめていない仮の値)。2026-12 までは、これが並びの元だった"],
+  "ランク": ["今の強さの段階", "段階", "今の強さの上から 1% が S・5% が A・20% が B・50% が C、それより下が D"],
   "今撃てる量": ["今出せる量 (推定)", "今出せる", "本気の 1 回の量と今月の残り (推定) の小さい方。お金の残りではない"],
   "HP (月の予算)": ["月のふつうの量", "月の量", "直近 12 か月の、送った月の量の中ほど (見えた貢献 pt からの推定。持っているお金ではない)"],
   "残弾": ["今月の残り (推定)", "今月の残り", "月のふつうの量 − 今月に終わる (予定の) イベントで今までに見えた量。0 より下は 0。推定で、使えるお金の残高ではない"],
@@ -2048,7 +2049,7 @@ const ptYen = (v) => v ? `${shortNum(v)} <small>pt</small>` : "—";
 // 円は 3 pt = 1 円で割った参考の目安 (gifter_analysis.PT_PER_YEN)。無料の星や倍率の違いがあるので、使ったお金そのものではない
 const yenOf = (v) => v ? `参考 約 ${shortNum(Math.round(v / 3))} 円` : "";
 // [キー, 前の名前 (TERMS のキー), 値の出し方, 説明]
-const STATUS_FORMULA = 2;  // gifter_status.FORMULA と同じ (式を変えた版)
+const STATUS_FORMULA = 3;  // gifter_status.FORMULA と同じ (式を変えた版)
 const STATUS_GROUPS = [
   ["財布", [
     ["hp", "HP (月の予算)", (st) => ptYen(st.hp), "直近 12 か月の、送った月の量の中ほど (見えた貢献 pt からの推定。持っているお金ではない)"],
@@ -2105,10 +2106,10 @@ function gifterStatus(st, uid) {
   const bar = (v) => v == null ? '<span class="uid">—</span>' : `<span class="sbar"><i style="width:${v}%"></i></span>${v}`;
   h += `<div class="st-head"><div><div class="tiles" style="margin-bottom:8px">
       ${tile(term("総合力"), `<span class="st-grade ${esc(st.grade || "")}">${esc(st.grade || "—")}</span> ${shortNum(st.overall)} <small>pt</small>`, `全体 ${num(st.rank)} 位${st.people ? ` / ${num(st.people)} 人` : ""} ・ 評価 ${sc.overall ?? "—"}`)}
-      ${tile(term("今撃てる量"), ptYen(st.ready), `本気の量と今月の残りの小さい方。最近の様子と選び方で ×${st.factor}`)}
+      ${st.ready_amount != null ? tile(term("出てきた時の量"), ptYen(st.ready_amount), `今出せる量 ${shortNum(st.ready)} pt × 最近の様子と選び方 ${st.factor}`) : tile(term("今撃てる量"), ptYen(st.ready), `本気の量と今月の残りの小さい方。最近の様子と選び方で ×${st.factor}`)}
       ${tile(term("火力"), ptYen(st.fire), `${esc(st.scale)} ・ ${yenOf(st.fire)}`)}
       ${tile("最近の様子", st.marks.map(markTag).join(" "), st.fan ? "直近 3 か月のアクティブファンにいる" : st.state === "不明" ? "直近 3 か月のアクティブファンに見えない (名簿が全員分でないので、居ないとは言えない)" : "直近 3 か月のアクティブファンにいない")}
-    </div><div class="hint" style="margin-top:0">出てきた時の量 = 次の勝負に出てきたら、1 人で動かせる量 (本気の量と今月の残りの小さい方 × 最近の様子 × 選び方)。出てくるかは入っていないので、次に来る量の予測ではありません。S〜D は出てきた時の量の段階で、上位 10% の人の中で上から 1% が S・5% が A・20% が B・50% が C、それより下が D。
+    </div><div class="hint" style="margin-top:0">今の強さ = 直近 12 か月の月の量を、古い月ほど軽く足したもの (並びと S〜D の元)。出てきた時の量 = 次の勝負に出てきたら、1 人で動かせる量 (本気の量と今月の残りの小さい方 × 最近の様子 × 選び方)。出てくるかは入っていないので、次に来る量の予測ではありません。S〜D は今の強さの段階で、上位 10% の人の中で上から 1% が S・5% が A・20% が B・50% が C、それより下が D。
       評価 (1〜100) は、上位 10% の人の中で上から何番目くらいか。前の名前: 総合力・今撃てる量・火力・ランク。${esc(st.month.replace("-", "/"))} までの集め終わった月と、今月ここまでの分から。${esc(runNote(st.run))}。どの線も仮の値です${(st.formula || 1) < STATUS_FORMULA ? "。<b>この人の値は前の式のまま。新しい式での作り直しが全員分終わった時に、値・順位・段階が全員そろって入れ替わります</b>" : ""}</div></div>
     ${accTag("status_overall", "status_order")}<div class="hint acc" style="margin-top:2px">${accKind("status_state", st.state, markName(st.state))}</div></div>
     <div>${radarSvg(sc)}</div></div>`;
@@ -2235,7 +2236,7 @@ function drawPowerRanking(box) {
   const all = power.grade === "all" ? d.rows : gd ? gd.rows : [];
   const rows = power.steady ? all.filter((r) => r.reliability !== "参考") : all;
   box.innerHTML = `<div class="summary">${stat(num(d.people || d.rows.length), "上位 10% の人 (人)")}${["S", "A", "B"].map((g) => stat(num(d.rows.filter((r) => r.grade === g).length), `上位 ${num(d.rows.length)} 人のうち ${g}`)).join("")}</div>
-    <div class="hint">SHOWROOM 全体で、次の勝負に出てきたら 1 人で動かせる量 (出てきた時の量) の多い順。上位 10% の人 = 直近 12 か月のどこかの月で、その月に貢献ランキングに出た人の上から 10% に入った人。S〜D は出てきた時の量の段階。前の名前: 見込み量の順位・戦力ランキング・総合力・パワーギフター・ランク。${d.at ? `${tm(d.at, true)} に作り終えた分` : ""}。どの線も仮の値です</div>
+    <div class="hint">SHOWROOM 全体で、今の強さ (直近 12 か月の月の量を、古い月ほど軽く足したもの) の多い順。上位 10% の人 = 直近 12 か月のどこかの月で、その月に貢献ランキングに出た人の上から 10% に入った人。S〜D は今の強さの段階。前の名前: 出てきた時の量の順位・見込み量の順位・戦力ランキング・総合力・パワーギフター・ランク。${d.at ? `${tm(d.at, true)} に作り終えた分` : ""}。どの線も仮の値です</div>
     <div class="row" style="margin:8px 0"><div class="filters grow">${[["all", "すべて"], ["S", "S"], ["A", "A"], ["B", "B"], ["C", "C"], ["D", "D"]].map(([g, l]) => `<button type="button" class="fchip ${power.grade === g ? "active" : ""}" data-pg="${g}">${l}</button>`).join("")}
       <button type="button" class="fchip ${power.steady ? "active" : ""}" data-psteady="1" title="くらべた回が 1 回・送った月が 1 か月だけの人は、その 1 回がそのまま出てきた時の量になるので、初めは除いています。押すと出します (消してはいません)">1 回だけの人を除く${power.steady ? ` (${num(all.length - rows.length)} 人)` : ""}</button></div></div>
     <div class="hint">出てきた時の量は「次に出てきて、全力を出したら」の量です。出てくるかどうかは入っていないので、次に来る量の予測ではありません (採点では、先月の量の順の方が当たっています)。くらべた回が少ない人ほど当てになりません (信頼度: 参考 = 1 回か 1 か月だけ・低 = 3 回以下か 2 か月以下・中 = 9 回以下・高 = 10 回以上)</div>`

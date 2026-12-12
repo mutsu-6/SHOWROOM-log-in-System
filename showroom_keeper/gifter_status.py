@@ -10,7 +10,8 @@
 - 経歴: 実績・経験値とレベル・キャリア・掛け持ちの広さ
 - 相性: 大会での強さ
 - 状態異常: 上り調子・安定・温存中・枯渇・離脱・疲労・新顔
-- 総合力 = min(火力, 残弾) × 状態の係数 × 腕の係数。全体の順位と S〜D のランク
+- 総合力 = 今の強さ: 直近 12 か月の月の量を、古いほど軽く足す (1 か月で重み半分)。全体の順位と S〜D のランク
+- 出てきた時の量 = min(火力, 残弾) × 状態の係数 × 腕の係数 (前の総合力。ルームでの戦力はこれから)
 - ルームとの関係 (いちばん多く送ったルームから ROOMS ルーム): 忠誠心・付き合いの種類・出動率・士気・友好度・実績・ルームでの戦力とクラス
 
 軽くするための決まり:
@@ -42,9 +43,12 @@ from .status import JST
 log = logging.getLogger(__name__)
 
 VERSION = 1  # 作る中身を変えたら上げる (読む形が変わる時。作り直し終えるまで、前の版の人は出ない)
-FORMULA = 2  # 式の版。上げても前の分は消さず、毎日の作り直しが全員分終わった時に、全員そろって入れ替わる
+FORMULA = 3  # 式の版。上げても前の分は消さず、毎日の作り直しが全員分終わった時に、全員そろって入れ替わる
 # 作り直しの途中の人は gifter_status_next に書き、回し終えた時に一覧・順位・ランクの区切りを一度に入れ替える
 # (途中で入れ替えると、新しい式の人と前の式の人で順位が混ざる。再設計の決定案 W・Codex の確認 #127)。
+# 3 (2026-12-12): 総合力 (並び・ランク) を「直近 12 か月の月の量を、古いほど軽く足す (1 か月で重み半分)」に替えた。
+#   写しの採点 (2026-11-13、2,000 人・6 か月) で並びの当たりが 56% → 78% (先月の量 80% とほぼ同じ)。前の式の値は
+#   「出てきた時の量」(ready_amount) として残す。利用者が 12-07 の週の報告の提案を「全て進めよ」と決めた
 # 2 (2026-10-23): ファンの名簿が全員分でない時は離脱・枯渇にしない (不明)、火力などは終わった回だけでくらべる
 # (2026-10-25) 集め終わっていない月 (収集の集まり具合) は数えない。今は直近 24 か月が集め終わっているので値は変わらず、版は上げない。
 #   全体の波で割る・中小のルームの出動率 (資料「ギフター分析の精度」の B・D) は、採点 (backtest.py) で点が下がったので入れない
@@ -70,7 +74,8 @@ GRADES = ((0.01, "S"), (0.05, "A"), (0.20, "B"), (0.50, "C"))  # 総合力の上
 # 総合力に掛ける (ほかは 1.0)。不明 = ファンの名簿が全員分でないなどで、離脱か枯渇か温存中かを決められない。
 # 不明の 0.5 は確かめていない仮の値 (参加する見込みではない。当たり方は本番の外で確かめる。決定案の 12・Codex の確認 #127)
 STATE_FACTOR = {"枯渇": 0.2, "離脱": 0.0, "上り調子": 1.1, "不明": 0.5}
-FATIGUE_FACTOR = 0.6  # 疲労している時に総合力に掛ける
+FATIGUE_FACTOR = 0.6  # 疲労している時に「出てきた時の量」に掛ける
+DECAY_HALF_MONTHS = 1  # 総合力: 月の量の重みが半分になる月数 (backtest.py の decay_h1 と同じ)
 # 火力の大きさの目安 (1 手 300 万 = 10 万 SG × 10 連。`docs/戦術メモ.md` の 2)
 SCALE = ((3_000_000, "300 万級"), (1_000_000, "100 万級"), (300_000, "30 万級"), (100_000, "10 万級"))
 # 1〜100 の評価を出す項目 (多いほど上。low は少ないほど上)
@@ -279,11 +284,13 @@ def compute(s: Any, uid: int, now: float, edges: dict[int, int] | None = None,
     if now - first_seen < NEW_MONTHS * 30.4 * 86400:
         marks.append("新顔")
 
-    # 総合力 = 次の勝負で、一人で動かせる量の見込み
+    # 出てきた時の量 (前の総合力) = 次の勝負に出てきたら、一人で動かせる量。出てくるかは入っていない
     ready = min(fire, left) if left else 0
     factor = STATE_FACTOR.get(state, 1.0) * (FATIGUE_FACTOR if "疲労" in marks else 1.0)
     skill = 0.8 + 0.4 * intel if intel is not None else 1.0
-    overall = round(ready * factor * skill)
+    ready_amount = round(ready * factor * skill)
+    # 総合力 (並び・ランク) = 今の強さ: 直近 12 か月の月の量を、古いほど軽く足す (集め終わっていない月は入れない)
+    overall = round(sum(v * 0.5 ** ((MONTHS - 1 - i) / DECAY_HALF_MONTHS) for i, v in enumerate(months) if v))
 
     # ルームとの関係
     by_room24: dict[int, list[Any]] = {}
@@ -310,7 +317,7 @@ def compute(s: Any, uid: int, now: float, edges: dict[int, int] | None = None,
         morale = _ratio(sum(rm[-3:]), sum(rm[:3]))
         cum = s.one("SELECT visits, point FROM cumulative WHERE room_id=? AND user_id=?", (rid, uid))
         share = round(room_sum[rid] / total12, 3) if total12 else 0
-        power = round(overall * share * (sortie if sortie is not None else 0.5))
+        power = round(ready_amount * share * (sortie if sortie is not None else 0.5))  # ルームでの戦力は、出てきた時の量から
         edge = room_edge(s, rid, since12, edges)
         if kind == "付き合い":
             cls = "付き合い"
@@ -339,7 +346,7 @@ def compute(s: Any, uid: int, now: float, edges: dict[int, int] | None = None,
             "stamina": stamina, "recovery": recovery, "intel": intel, "intel_rounds": len(b_judged), "hit": hit, "hit_rounds": len(shots),
             "momentum": momentum, "new_high": new_high, "fatigue": fatigue, "achievements": achievements, "tops": tops,
             "exp": exp, "level": level, "career": round(career, 1), "first_seen": first_seen, "spread": spread, "main_rooms": main_rooms,
-            "contest": contest, "state": state, "formula": FORMULA, "gaps": sum(1 for v in months if v is None), "fire_rounds": len(fire_pool), "active_months": len(active), "marks": marks, "fan": fan, "overall": overall, "ready": ready,
+            "contest": contest, "state": state, "formula": FORMULA, "gaps": sum(1 for v in months if v is None), "fire_rounds": len(fire_pool), "active_months": len(active), "marks": marks, "fan": fan, "overall": overall, "ready": ready, "ready_amount": ready_amount,
             "factor": round(factor * skill, 3), "scale": scale(fire), "rooms": rooms, "psyche": mind,
             "_top_room": top["room_id"] if top else None, "_top_share": top["share"] if top else None}
 

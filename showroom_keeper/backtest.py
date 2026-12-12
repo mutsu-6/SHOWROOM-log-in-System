@@ -202,7 +202,7 @@ APPEAR_CLAIMS = {"高い": True, "ほぼ無い": False, "低い": False}
 CAND_MONTHS = 6  # 出てくる割合を見る月数 (集め終わっていない月は数えない)
 CAND_RECENT_DAYS = 60  # 最後に見えてからの日数で、出てくる割合を減らす目安 (この日数で約 37% に)
 CANDIDATES: dict[str, str] = {
-    "current": "今の総合力 (火力と残弾の小さい方 × 状態 × 腕)",
+    "current": "今の総合力 (式 3 から: 古いほど軽く足す量。前は火力と残弾の小さい方 × 状態 × 腕)",
     "naive_month": "何も考えない予測: 先月の量",
     "naive_90": "何も考えない予測: 最近 90 日の量",
     "freq": "候補: 直近 6 か月で送った月の割合 × 火力",
@@ -410,8 +410,9 @@ def score_at(state_dir: Path, at: float, sample: int | None = None, seed: int = 
             if st["fire"] and near_max:
                 scores["status_fire"].add(within(near_max, st["fire"]), st.get("scale"), near_max / st["fire"])
                 scores["status_fire"].add_naive(within(near_max, last))
-            if st["overall"] and battle_max:
-                scores["status_overall"].add(within(battle_max, st["overall"]), st["state"], battle_max / st["overall"])
+            amount = st.get("ready_amount", st["overall"])  # 出てきた時の量 (式 3 からは総合力と別の値)
+            if amount and battle_max:
+                scores["status_overall"].add(within(battle_max, amount), st["state"], battle_max / amount)
                 scores["status_overall"].add_naive(within(battle_max, last))
             overall_pred[uid], overall_real[uid] = float(st["overall"] or 0), float(near_max)
             last_month_pt[uid] = float(months[month])
