@@ -1736,3 +1736,5 @@ def test_period_ranking_by_year_and_month(tmp_path):
         research.period_ranking(tmp_path, year="20")
     with pytest.raises(ValueError):
         research.period_ranking(tmp_path, month="2020-13")
+    # 同じ問い合わせは使い回す (年は 1 年分を数えるので)
+    assert research.period_ranking(tmp_path, year="2020") is year

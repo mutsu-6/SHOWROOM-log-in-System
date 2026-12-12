@@ -1112,6 +1112,8 @@ def _get_base(state_dir: Path) -> list[Any] | None:
 
 
 PERIOD_LIMIT = 300  # 年・月の順位に出す人数 (一覧の上位と同じ)
+PERIOD_TTL = 1800  # 年・月の順位を使い回す秒数 (年は 1 年分の行を数えるので、そのたびには数え直さない)
+_period_cache: dict[Any, tuple[float, dict[str, Any]]] = {}
 
 
 def _period_ok(text: str, month: bool) -> bool:
@@ -1135,13 +1137,18 @@ def period_ranking(state_dir: Path, year: str | None = None, month: str | None =
     elif year and not _period_ok(year, False):
         raise ValueError("年は 2026 のように指定してください")
     limit = max(1, min(500, int(limit)))
+    key = (str(Path(state_dir).resolve()), year, month, limit)
+    hit = _period_cache.get(key)
+    if hit and time.time() - hit[0] < PERIOD_TTL:
+        return hit[1]
     with Store(state_dir) as s:
         this = datetime.now(JST).strftime("%Y-%m")
-        # 月の索引で、今までの月だけを読む (これから先の月は出さない)
-        known = [r[0] for r in s.all("SELECT DISTINCT month FROM user_month WHERE month<=? ORDER BY month", (this,))]
+        # 選べる月は、データのある今までの月。月の索引で「次の月」を 1 回ずつ引く (月の数だけ。全部の行を読まない)
         by_year: dict[str, list[str]] = {}
-        for m in known:
+        m = s.scalar("SELECT MIN(month) FROM user_month WHERE month<=?", (this,), default=None)
+        while m:
             by_year.setdefault(m[:4], []).append(m)
+            m = s.scalar("SELECT MIN(month) FROM user_month WHERE month>? AND month<=?", (m, this), default=None)
         rows: list[dict[str, Any]] = []
         period = month or year
         if month:
@@ -1153,9 +1160,13 @@ def period_ranking(state_dir: Path, year: str | None = None, month: str | None =
                            WHERE month>=? AND month<=? AND points>0 GROUP BY user_id
                            ORDER BY points DESC, user_id LIMIT ?""", (f"{year}-01", f"{year}-12", limit + 40))
             rows = _period_rows(s, raw, limit)
-    return {"years": [int(y) for y in sorted(by_year, reverse=True)],
-            "months": {y: sorted(ms) for y, ms in by_year.items()},
-            "period": period, "rows": rows, "limit": limit}
+    out = {"years": [int(y) for y in sorted(by_year, reverse=True)],
+           "months": {y: sorted(ms) for y, ms in by_year.items()},
+           "period": period, "rows": rows, "limit": limit, "at": time.time()}
+    if len(_period_cache) > 50:
+        _period_cache.clear()
+    _period_cache[key] = (time.time(), out)
+    return out
 
 
 def _period_rows(s: Store, raw: list[Any], limit: int) -> list[dict[str, Any]]:
