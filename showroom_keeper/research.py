@@ -1766,7 +1766,10 @@ def _refresh_coverage(state_dir: Path, key: str) -> None:
 
 
 def _coverage(s: Store, now: float) -> dict[str, Any]:
-    rows = s.all(f"""SELECT {MONTH_SQL} AS month, SUM(re.final=1) AS done, SUM({PENDING_RANKING}) AS pending
+    # done のうち、確かめて取れた回 (ok_at。200 で 1 人以上) と、取り終えた印はあるが中身を確かめていない回
+    # (取得の結果の欄ができる前の行・空や形の違う答え) を分けて数える (12-07 の週の報告の提案 5)
+    rows = s.all(f"""SELECT {MONTH_SQL} AS month, SUM(re.final=1) AS done, SUM({PENDING_RANKING}) AS pending,
+                            SUM(re.final=1 AND re.ok_at IS NOT NULL) AS confirmed, SUM(re.final=1 AND re.gone_at IS NOT NULL) AS gone
                      FROM room_events re JOIN events e USING(event_id)
                      WHERE e.end IS NOT NULL AND e.end < ? AND e.show_ranking=1 GROUP BY month ORDER BY month""",
                  (now - 3600, RANKING_RETRIES, now - 3600))
@@ -1786,13 +1789,16 @@ def _coverage(s: Store, now: float) -> dict[str, Any]:
     this_month = _month(now)
     last_full = _add_months(this_month, -1)
     by_month = {r["month"]: (r["done"] or 0, r["pending"] or 0) for r in rows}
+    checked = {r["month"]: (r["confirmed"] or 0, r["gone"] or 0) for r in rows}
     months = []
     if by_month:
         m = min(by_month)
         while m <= this_month:
             done, pending = by_month.get(m, (0, 0))
             ratio = done / (done + pending) if done + pending else None
+            confirmed, gone = checked.get(m, (0, 0))
             months.append({"month": m, "done": done, "pending": pending, "ratio": None if ratio is None else round(ratio, 3),
+                           "confirmed": confirmed, "gone": gone, "unchecked": max(0, done - confirmed - gone),
                            "complete": m < this_month and rooms_ok and m >= read_from and (ratio is None or ratio >= COMPLETE_RATIO)})
             m = _add_months(m, 1)
     complete_from = None
@@ -1802,7 +1808,10 @@ def _coverage(s: Store, now: float) -> dict[str, Any]:
         complete_from = row["month"]
     years: dict[str, dict[str, Any]] = {}
     for row in months:
-        y = years.setdefault(row["month"][:4], {"year": int(row["month"][:4]), "done": 0, "pending": 0, "months": 0, "complete": 0})
+        y = years.setdefault(row["month"][:4], {"year": int(row["month"][:4]), "done": 0, "pending": 0, "months": 0, "complete": 0,
+                                                "confirmed": 0, "gone": 0, "unchecked": 0})
+        for k in ("confirmed", "gone", "unchecked"):
+            y[k] += row[k]
         y["done"] += row["done"]
         y["pending"] += row["pending"]
         y["months"] += 1

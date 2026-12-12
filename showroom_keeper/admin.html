@@ -2493,7 +2493,8 @@ function coverageBlock(c) {
     <span class="cv" title="集め終わった月 / その年の月">${pctText(y.ratio)} (${y.complete}/${y.months})</span>`).join("");
   return `<div class="hint" style="margin-top:0">${gate.map(esc).join("<br>")}</div>
     <details class="more"><summary>年ごとの集まり具合 (その年に終わったイベントの貢献ランキングを、どれだけ取ったか)</summary>
-    <div class="cov">${rows}</div><div class="hint">かっこの中は、集め終わった月の数 / その年の月の数です。緑の年は、全部の月を集め終わっています。集め終わった月は ${c.complete_from ? `${ymText(c.complete_from)}〜${ymText(c.last_full)}` : "まだありません"}。</div></details>`;
+    <div class="cov">${rows}</div>${c.years.some((y) => y.confirmed != null) ? `<div class="table-wrap"><table><thead><tr><th>年</th><th class="num" title="200 で 1 人以上の答えを確かめて取れた回">確かめて取れた</th><th class="num" title="SHOWROOM に無かった (404) 回">無かった</th><th class="num" title="取り終えた印はあるが、中身を確かめていない回 (取得の結果を残す前の行・空や形の違う答え)。「送らなかった」とは言えない">確かめていない</th></tr></thead>
+      <tbody>${c.years.map((y) => `<tr><td>${y.year}</td><td class="num">${num(y.confirmed || 0)}</td><td class="num">${num(y.gone || 0)}</td><td class="num">${num(y.unchecked || 0)}</td></tr>`).join("")}</tbody></table></div>` : ""}<div class="hint">「確かめていない」回は、その人が送らなかったのか、取り損ねたのかが分かりません。かっこの中は、集め終わった月の数 / その年の月の数です。緑の年は、全部の月を集め終わっています。集め終わった月は ${c.complete_from ? `${ymText(c.complete_from)}〜${ymText(c.last_full)}` : "まだありません"}。</div></details>`;
 }
 function trendSection(d) {
   const t = d.trend, c = d.coverage;
