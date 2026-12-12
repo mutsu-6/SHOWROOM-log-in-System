@@ -451,6 +451,15 @@ class AdminHandler(BaseHTTPRequestHandler):
                 from . import research
 
                 self._json({"watch": research.watch_list(self._state_dir(), self._support(q))})
+            elif url.path == "/api/research/weekly":  # 週の数字 (毎週の報告の前提。読むだけ)
+                from . import research
+
+                self._json(research.weekly_numbers(self._state_dir()))
+            elif url.path == "/api/research/period":  # ギフターの順位を、年または月で出す
+                from . import research
+
+                self._json(research.period_ranking(self._state_dir(), q.get("year") or None, q.get("month") or None,
+                                                   min(500, int(q.get("limit") or research.PERIOD_LIMIT))))
             elif url.path == "/api/research/power":
                 from . import gifter_status
                 from .research_store import Store

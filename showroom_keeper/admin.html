@@ -699,6 +699,9 @@ td a.name-link, td a { word-break: break-word; }
       <div class="hint" id="r-backup"></div>
       <div class="hint" id="r-version"></div>
     </div>
+    <div class="section-title"><h3>週の数字</h3><span class="grow"></span><button type="button" class="btn small" id="w-copy">報告用の文を写す</button></div>
+    <p class="sub" style="margin:0">毎週の報告の前提になる数字です (読むだけ。30 分ごとに数え直します)。「報告用の文を写す」で、<code>docs/報告/データ_年-月-日.md</code> に貼る文が写せます。ギフターの名前・ID は入りません。</p>
+    <div id="w-numbers"><div class="hint">開くと数えます。</div></div>
     <div class="section-title"><h3>自己点検</h3></div>
     <p class="sub" style="margin:0">5 分ごとに、これまでに起きた困りごと (エラー・重い処理・メモリの不足・書き込み待ちのふくらみ・止まった収集・残ったファイル) が起きていないかを確かめ、サーバーを起動し直さず・集めたデータを消さずに直せるものは自分で直します。</p>
     <div id="r-health"><div class="hint">まだ点検していません (起動して 1 分後に始めます)。</div></div>
@@ -881,7 +884,7 @@ const loadAcc = () => ACC ? Promise.resolve(ACC) : api("/api/backtest").then((d)
 // 答え合わせの結果は、作った時の名前のまま残っているので、前の名前を使っていた予測は画面で名前を置き換える (再設計の ③)
 const ACC_NAMES = {
   status_fire: ["本気の 1 回の量 (前: ステータスの火力)"], status_overall: ["出てきた時の量 (前: 次の勝負の見込み量・総合力)"],
-  status_order: ["出てきた時の量の並び (前: 見込み量の並び・総合力の並び)", "出てきた時の量の多い人ほど、次の 30 日に多く出すか (2 人を選んだ時に、多い方が当たる割合。でたらめなら 50%)"],
+  status_order: ["今の強さの並び (前: 出てきた時の量の並び・見込み量の並び)", "今の強さの多い人ほど、次の 30 日に多く出すか (2 人を選んだ時に、多い方が当たる割合。でたらめなら 50%)"],
   status_state: ["最近の様子 (前: ステータスの状態)", "上り調子・安定・送らずファンのまま・送らずファンからも外れた・3 か月見えない が、次の 3 か月に言ったとおりになるか"],
   power_forecast: ["出せる量の今月の予想 (前: 戦力の今月の予想)"], power_upper: ["出せる量の「大きな勝負なら」 (前: 戦力の「大きな勝負なら」)"],
   psyche_range: ["気持ちの移り変わりの見込みの幅 (前: 心のカルテ)"], psyche_appear: ["気持ちの移り変わりの出てくる見込み (前: 心のカルテ)"],
@@ -2000,8 +2003,9 @@ const TERMS = {
   "心": ["最近の様子", "最近", "最近増えているか・出しすぎていないか"],
   "経歴": ["これまでの記録", "記録", "どれだけ長く・何回勝負に出てきたか"],
   "相性": ["場面ごとの違い", "場面", "大会などの場面で、ふだんとどう違うか"],
-  "総合力": ["出てきた時の量", "出た時の量", "次の勝負に出てきたら出せる量。出てくるかは入っていない (予測ではない)。本気の 1 回の量と今月の残りの小さい方 × 最近の様子の係数 × 選び方の係数 (pt。係数は確かめていない仮の値)。前の名前: 次の勝負の見込み量"],
-  "ランク": ["出てきた時の量の段階", "段階", "出てきた時の量の上から 1% が S・5% が A・20% が B・50% が C、それより下が D"],
+  "総合力": ["今の強さ", "強さ", "直近 12 か月の月の貢献 pt を、古い月ほど軽く足したもの (1 か月前は半分、2 か月前は 4 分の 1…)。写しの採点で、次の月に多く送る人の並びの当たりが 78% (前の式は 56%)。前の名前: 出てきた時の量・総合力"],
+  "出てきた時の量": ["出てきた時の量", "出た時の量", "次の勝負に出てきたら出せる量。出てくるかは入っていない (予測ではない)。本気の 1 回の量と今月の残りの小さい方 × 最近の様子の係数 × 選び方の係数 (pt。係数は確かめていない仮の値)。2026-12 までは、これが並びの元だった"],
+  "ランク": ["今の強さの段階", "段階", "今の強さの上から 1% が S・5% が A・20% が B・50% が C、それより下が D"],
   "今撃てる量": ["今出せる量 (推定)", "今出せる", "本気の 1 回の量と今月の残り (推定) の小さい方。お金の残りではない"],
   "HP (月の予算)": ["月のふつうの量", "月の量", "直近 12 か月の、送った月の量の中ほど (見えた貢献 pt からの推定。持っているお金ではない)"],
   "残弾": ["今月の残り (推定)", "今月の残り", "月のふつうの量 − 今月に終わる (予定の) イベントで今までに見えた量。0 より下は 0。推定で、使えるお金の残高ではない"],
@@ -2048,7 +2052,7 @@ const ptYen = (v) => v ? `${shortNum(v)} <small>pt</small>` : "—";
 // 円は 3 pt = 1 円で割った参考の目安 (gifter_analysis.PT_PER_YEN)。無料の星や倍率の違いがあるので、使ったお金そのものではない
 const yenOf = (v) => v ? `参考 約 ${shortNum(Math.round(v / 3))} 円` : "";
 // [キー, 前の名前 (TERMS のキー), 値の出し方, 説明]
-const STATUS_FORMULA = 2;  // gifter_status.FORMULA と同じ (式を変えた版)
+const STATUS_FORMULA = 3;  // gifter_status.FORMULA と同じ (式を変えた版)
 const STATUS_GROUPS = [
   ["財布", [
     ["hp", "HP (月の予算)", (st) => ptYen(st.hp), "直近 12 か月の、送った月の量の中ほど (見えた貢献 pt からの推定。持っているお金ではない)"],
@@ -2105,10 +2109,10 @@ function gifterStatus(st, uid) {
   const bar = (v) => v == null ? '<span class="uid">—</span>' : `<span class="sbar"><i style="width:${v}%"></i></span>${v}`;
   h += `<div class="st-head"><div><div class="tiles" style="margin-bottom:8px">
       ${tile(term("総合力"), `<span class="st-grade ${esc(st.grade || "")}">${esc(st.grade || "—")}</span> ${shortNum(st.overall)} <small>pt</small>`, `全体 ${num(st.rank)} 位${st.people ? ` / ${num(st.people)} 人` : ""} ・ 評価 ${sc.overall ?? "—"}`)}
-      ${tile(term("今撃てる量"), ptYen(st.ready), `本気の量と今月の残りの小さい方。最近の様子と選び方で ×${st.factor}`)}
+      ${st.ready_amount != null ? tile(term("出てきた時の量"), ptYen(st.ready_amount), `今出せる量 ${shortNum(st.ready)} pt × 最近の様子と選び方 ${st.factor}`) : tile(term("今撃てる量"), ptYen(st.ready), `本気の量と今月の残りの小さい方。最近の様子と選び方で ×${st.factor}`)}
       ${tile(term("火力"), ptYen(st.fire), `${esc(st.scale)} ・ ${yenOf(st.fire)}`)}
       ${tile("最近の様子", st.marks.map(markTag).join(" "), st.fan ? "直近 3 か月のアクティブファンにいる" : st.state === "不明" ? "直近 3 か月のアクティブファンに見えない (名簿が全員分でないので、居ないとは言えない)" : "直近 3 か月のアクティブファンにいない")}
-    </div><div class="hint" style="margin-top:0">出てきた時の量 = 次の勝負に出てきたら、1 人で動かせる量 (本気の量と今月の残りの小さい方 × 最近の様子 × 選び方)。出てくるかは入っていないので、次に来る量の予測ではありません。S〜D は出てきた時の量の段階で、上位 10% の人の中で上から 1% が S・5% が A・20% が B・50% が C、それより下が D。
+    </div><div class="hint" style="margin-top:0">今の強さ = 直近 12 か月の月の量を、古い月ほど軽く足したもの (並びと S〜D の元)。出てきた時の量 = 次の勝負に出てきたら、1 人で動かせる量 (本気の量と今月の残りの小さい方 × 最近の様子 × 選び方)。出てくるかは入っていないので、次に来る量の予測ではありません。S〜D は今の強さの段階で、上位 10% の人の中で上から 1% が S・5% が A・20% が B・50% が C、それより下が D。
       評価 (1〜100) は、上位 10% の人の中で上から何番目くらいか。前の名前: 総合力・今撃てる量・火力・ランク。${esc(st.month.replace("-", "/"))} までの集め終わった月と、今月ここまでの分から。${esc(runNote(st.run))}。どの線も仮の値です${(st.formula || 1) < STATUS_FORMULA ? "。<b>この人の値は前の式のまま。新しい式での作り直しが全員分終わった時に、値・順位・段階が全員そろって入れ替わります</b>" : ""}</div></div>
     ${accTag("status_overall", "status_order")}<div class="hint acc" style="margin-top:2px">${accKind("status_state", st.state, markName(st.state))}</div></div>
     <div>${radarSvg(sc)}</div></div>`;
@@ -2235,7 +2239,7 @@ function drawPowerRanking(box) {
   const all = power.grade === "all" ? d.rows : gd ? gd.rows : [];
   const rows = power.steady ? all.filter((r) => r.reliability !== "参考") : all;
   box.innerHTML = `<div class="summary">${stat(num(d.people || d.rows.length), "上位 10% の人 (人)")}${["S", "A", "B"].map((g) => stat(num(d.rows.filter((r) => r.grade === g).length), `上位 ${num(d.rows.length)} 人のうち ${g}`)).join("")}</div>
-    <div class="hint">SHOWROOM 全体で、次の勝負に出てきたら 1 人で動かせる量 (出てきた時の量) の多い順。上位 10% の人 = 直近 12 か月のどこかの月で、その月に貢献ランキングに出た人の上から 10% に入った人。S〜D は出てきた時の量の段階。前の名前: 見込み量の順位・戦力ランキング・総合力・パワーギフター・ランク。${d.at ? `${tm(d.at, true)} に作り終えた分` : ""}。どの線も仮の値です</div>
+    <div class="hint">SHOWROOM 全体で、今の強さ (直近 12 か月の月の量を、古い月ほど軽く足したもの) の多い順。上位 10% の人 = 直近 12 か月のどこかの月で、その月に貢献ランキングに出た人の上から 10% に入った人。S〜D は今の強さの段階。前の名前: 出てきた時の量の順位・見込み量の順位・戦力ランキング・総合力・パワーギフター・ランク。${d.at ? `${tm(d.at, true)} に作り終えた分` : ""}。どの線も仮の値です</div>
     <div class="row" style="margin:8px 0"><div class="filters grow">${[["all", "すべて"], ["S", "S"], ["A", "A"], ["B", "B"], ["C", "C"], ["D", "D"]].map(([g, l]) => `<button type="button" class="fchip ${power.grade === g ? "active" : ""}" data-pg="${g}">${l}</button>`).join("")}
       <button type="button" class="fchip ${power.steady ? "active" : ""}" data-psteady="1" title="くらべた回が 1 回・送った月が 1 か月だけの人は、その 1 回がそのまま出てきた時の量になるので、初めは除いています。押すと出します (消してはいません)">1 回だけの人を除く${power.steady ? ` (${num(all.length - rows.length)} 人)` : ""}</button></div></div>
     <div class="hint">出てきた時の量は「次に出てきて、全力を出したら」の量です。出てくるかどうかは入っていないので、次に来る量の予測ではありません (採点では、先月の量の順の方が当たっています)。くらべた回が少ない人ほど当てになりません (信頼度: 参考 = 1 回か 1 か月だけ・低 = 3 回以下か 2 か月以下・中 = 9 回以下・高 = 10 回以上)</div>`
@@ -2489,7 +2493,8 @@ function coverageBlock(c) {
     <span class="cv" title="集め終わった月 / その年の月">${pctText(y.ratio)} (${y.complete}/${y.months})</span>`).join("");
   return `<div class="hint" style="margin-top:0">${gate.map(esc).join("<br>")}</div>
     <details class="more"><summary>年ごとの集まり具合 (その年に終わったイベントの貢献ランキングを、どれだけ取ったか)</summary>
-    <div class="cov">${rows}</div><div class="hint">かっこの中は、集め終わった月の数 / その年の月の数です。緑の年は、全部の月を集め終わっています。集め終わった月は ${c.complete_from ? `${ymText(c.complete_from)}〜${ymText(c.last_full)}` : "まだありません"}。</div></details>`;
+    <div class="cov">${rows}</div>${c.years.some((y) => y.confirmed != null) ? `<div class="table-wrap"><table><thead><tr><th>年</th><th class="num" title="200 で 1 人以上の答えを確かめて取れた回">確かめて取れた</th><th class="num" title="SHOWROOM に無かった (404) 回">無かった</th><th class="num" title="取り終えた印はあるが、中身を確かめていない回 (取得の結果を残す前の行・空や形の違う答え)。「送らなかった」とは言えない">確かめていない</th></tr></thead>
+      <tbody>${c.years.map((y) => `<tr><td>${y.year}</td><td class="num">${num(y.confirmed || 0)}</td><td class="num">${num(y.gone || 0)}</td><td class="num">${num(y.unchecked || 0)}</td></tr>`).join("")}</tbody></table></div>` : ""}<div class="hint">「確かめていない」回は、その人が送らなかったのか、取り損ねたのかが分かりません。かっこの中は、集め終わった月の数 / その年の月の数です。緑の年は、全部の月を集め終わっています。集め終わった月は ${c.complete_from ? `${ymText(c.complete_from)}〜${ymText(c.last_full)}` : "まだありません"}。</div></details>`;
 }
 function trendSection(d) {
   const t = d.trend, c = d.coverage;
@@ -2737,7 +2742,7 @@ function openRecorded(kind, key, label) {
 }
 
 /* ------------------------------------------------------------ 分析 (ギフター・ルームの一覧で使う集計) */
-const research = { data: null, filter: "all", signup: "all", recDays: "0", q: "", selected: null, watch: [], loading: null };
+const research = { data: null, filter: "all", signup: "all", recDays: "0", q: "", period: "", periodData: null, selected: null, watch: [], loading: null };
 const hourText = (hs) => hs && hs.length ? hs.map((h) => `${h}時`).join("・") : "";
 // 分析で見るルーム (前の「応援しているルーム」を、設定ではなく画面でその場で選ぶ。2026-10-20)。この画面を開いた機材に覚えておく
 const view = { key: "", label: "", chosen: false };
@@ -2781,6 +2786,17 @@ $("#r-refresh").addEventListener("click", async () => { try { await loadAnalysis
 const REC_PERIODS = [["0", "記録: すべての期間"], ["1", "記録: 直近 24 時間に送った人"], ["7", "記録: 直近 7 日に送った人"], ["30", "記録: 直近 30 日に送った人"]];
 const recorded = {};  // 期間 → {at, rows, catalog}
 const SIGNUP_YEAR_LIMIT = 100;  // research.SIGNUP_YEAR_LIMIT と同じ (登録した年ごとに、上位とは別に返す人数)
+const periodRank = {};  // 年・月の順位 ("" は選べる年と月だけ)
+const periodYear = (p) => p && p.length >= 4 ? p.slice(0, 4) : "";
+async function loadPeriod(period) {
+  const key = period || "";
+  const hit = periodRank[key];
+  if (hit && Date.now() - hit.at < 60000) return hit.data;
+  const q = !key ? "" : key.length === 4 ? `year=${encodeURIComponent(key)}` : `month=${encodeURIComponent(key)}`;
+  const data = await api(`/api/research/period${q ? `?${q}` : ""}`);
+  periodRank[key] = { at: Date.now(), data };
+  return data;
+}
 async function loadRecorded(days) {
   const hit = recorded[days];
   if (hit && Date.now() - hit.at < 60000) return hit;
@@ -2795,11 +2811,13 @@ async function showGifters(sub) {
   if (sub === "words") { box.innerHTML = wordsSection(); return; }
   if (sub === "heat") { showHeat("gifters", box); return; }
   if (!research.data) box.innerHTML = loadingHtml("集計しています (全ルーム分だと、初めは数十秒かかることがあります)…");
-  let d, rec = null;
+  let d, rec = null, per = null;
   try {
-    [d, rec] = await Promise.all([research.data || loadAnalysis(), loadRecorded(research.recDays).catch(() => null)]);
+    [d, rec, per] = await Promise.all([research.data || loadAnalysis(), loadRecorded(research.recDays).catch(() => null),
+      loadPeriod(research.period)]);
   } catch (e) { box.innerHTML = errorHtml(e); return; }
   if (page.name !== "gifters" || page.arg === "heat" || page.arg === "power") return;
+  research.periodData = per;
   if (noResearch(d) && !(rec && rec.rows.length)) { box.innerHTML = NO_RESEARCH; return; }
   const w = research.watch || [];
   $("#gf-tabs [data-sub=watch]").innerHTML = `気になる${w.length ? `<span class="n">${num(w.length)}</span>` : ""}`;
@@ -2808,7 +2826,7 @@ async function showGifters(sub) {
     box.innerHTML = w.length ? watchTable(w) : `<div class="empty">まだいません。ギフターのページの「☆ 気になる」で印を付けると、ここに並びます (メモも残せます)。</div>`;
     return;
   }
-  box.innerHTML = gifterList(d, rec);
+  box.innerHTML = gifterList(d, rec, per);
   loadPowerFor(d);
 }
 // 一覧の「出てきた時の量」の列: 一覧を出してから、出した人の分だけ読んで描き直す (一覧を開くのを待たせない)
@@ -2838,7 +2856,29 @@ function mergeGifters(d, rec) {
   }
   return [...byId.values()];
 }
-function gifterList(d, rec) {
+function periodFilters(per) {
+  const years = (per && per.years) || [];
+  if (!years.length) return "";
+  const y = periodYear(research.period);
+  const months = y && per.months ? per.months[y] || [] : [];
+  const chip = (attr, v, label, on) => `<button type="button" class="fchip ${on ? "active" : ""}" ${attr}="${esc(v)}">${label}</button>`;
+  let html = `<div class="row" style="margin:0 0 8px"><div class="filters grow" title="イベントの貢献ポイントを、終わった年で並べる">${chip("data-ry", "all", "すべての期間", !research.period)}${years.map((n) => chip("data-ry", String(n), `${n}年`, y === String(n))).join("")}</div></div>`;
+  if (y) html += `<div class="row" style="margin:0 0 8px"><div class="filters grow" title="その年の月。合計は、その年に終わったイベントの分">${chip("data-rm", y, "その年の合計", research.period === y)}${months.map((m) => chip("data-rm", m, `${Number(m.slice(5))}月`, research.period === m)).join("")}</div></div>`;
+  return html;
+}
+function periodTable(per) {
+  const label = per.period.length === 4 ? `${per.period}年` : `${per.period.slice(0, 4)}年${Number(per.period.slice(5))}月`;
+  const q = research.q.trim().toLowerCase();
+  const rows = (per.rows || []).filter((u) => !q || String(u.user_id) === q || String(u.name).toLowerCase().includes(q));
+  return dataTable("gifters", [
+    { label: "順位", num: true, value: (u) => u.rank, html: (u) => num(u.rank) },
+    { label: "ギフター", value: (u) => u.name, html: (u) => `${gifterLink(u.user_id, u.name)} <span class="uid uid-id">ID ${esc(u.user_id)}</span>`, cls: "name" },
+    { label: "この期間の pt", num: true, value: (u) => u.points, html: (u) => `<b>${num(u.points)}</b>` },
+  ], rows, { sort: 2, phone: [0, 1, 2], csvName: `ギフター順位_${label}`, empty: "この期間の貢献ポイントはまだありません",
+    rowAttr: (u) => `class="clickable" data-go="#gifter/${esc(u.user_id)}"`,
+    note: `${label}に終わったイベントの貢献ポイントの多い順 (上位 ${num(per.limit || rows.length)} 人)。有料ギフトの 2.5 倍は、そのイベントの決まりに従った点数です。上の「記録したギフト」や登録時期の絞り込みは、すべての期間の一覧にだけ効きます` });
+}
+function gifterList(d, rec, per) {
   const all = d.mode === "all", period = research.recDays !== "0";
   const q = research.q.trim().toLowerCase();
   const rows = mergeGifters(d, rec).filter((u) => {
@@ -2861,8 +2901,13 @@ function gifterList(d, rec) {
     : stat(num(d.candidate_count), "誘導の候補 (人)") + stat(num(d.fan_count), "見るルームのギフター (人)") + stat(num(d.gifter_count), "分かったギフター (人)")}
     ${stat(num(recCount), period ? `${esc(REC_PERIODS.find(([v]) => v === research.recDays)[1].replace("記録: ", ""))} (記録)` : "記録したギフトの送り主 (人)")}</div>${SCOPE_NOTE}`;
   if (rec && !rec.catalog) html += `<div class="hint">ギフトのポイント表をまだ取得できていないため、記録したギフトのポイントが 0 になっています (視聴かギフト記録を始めると取得します)。</div>`;
+  html += periodFilters(per);
   html += `<div class="row" style="margin:8px 0"><div class="filters grow" id="r-filters">${R_FILTERS.map(([f, l]) => `<button type="button" class="fchip ${research.filter === f ? "active" : ""}" data-rf="${f}">${l}</button>`).join("")}</div></div>
     <div class="row" style="margin:0 0 8px"><input type="search" id="r-q" class="grow" placeholder="この一覧を名前・ユーザー ID で絞り込む" value="${esc(research.q)}">${periodSelect}${signupSelect}</div>`;
+  if (research.period) {
+    html += per && per.period === research.period ? periodTable(per) : loadingHtml("この期間の順位を読み込んでいます…");
+    return html;
+  }
   const cols = [
     { label: "ギフター", value: (u) => u.name, html: (u) => `${gifterLink(u.user_id, u.name)} <span class="uid uid-id">ID ${esc(u.user_id)}</span>${u.rec_only ? ' <span class="tag info" title="集めたランキング (上位 30 人・100 人) には出ていない、または上位に入っていない人">記録だけ</span>' : ""}`, cls: "name" },
     ...(all ? [{ label: "分かった pt", num: true, value: (u) => u.other_points, html: (u) => `<b>${num(u.other_points)}</b>` }]
@@ -2909,6 +2954,17 @@ function watchTable(w) {
   ], w, { sort: 5, csvName: "気になるギフター", rowAttr: (u) => `class="clickable" data-go="#gifter/${esc(u.user_id)}"` });
 }
 $("#gf-body").addEventListener("click", (ev) => {
+  const y = ev.target.closest("[data-ry]");
+  if (y) {
+    const next = y.dataset.ry === "all" ? "" : y.dataset.ry;
+    if (next !== research.period) { research.period = next; delete DT.gifters; showGifters("list"); }
+    return;
+  }
+  const m = ev.target.closest("[data-rm]");
+  if (m) {
+    if (m.dataset.rm !== research.period) { research.period = m.dataset.rm; delete DT.gifters; showGifters("list"); }
+    return;
+  }
   const f = ev.target.closest("[data-rf]");
   if (f) { research.filter = f.dataset.rf; delete DT.gifters; redrawGifters(); }
 });
@@ -2917,7 +2973,7 @@ $("#gf-body").addEventListener("click", (ev) => {
 function redrawGifters() {
   const d = research.data, rec = recorded[research.recDays];
   if (!d || !rec || page.name !== "gifters") { showGifters("list"); return; }
-  $("#gf-body").innerHTML = gifterList(d, rec);
+  $("#gf-body").innerHTML = gifterList(d, rec, research.periodData);
 }
 $("#gf-body").addEventListener("change", (ev) => {
   if (ev.target.id === "r-signup") { research.signup = ev.target.value; redrawGifters(); }
@@ -2938,7 +2994,7 @@ $("#gf-body").addEventListener("input", (ev) => {
     const box = $("#gf-body [data-dt=gifters]"), d = research.data, rec = recorded[research.recDays];
     if (!box || !d) return;
     const tmp = document.createElement("div");
-    tmp.innerHTML = gifterList(d, rec);
+    tmp.innerHTML = gifterList(d, rec, research.periodData);
     const fresh = tmp.querySelector("[data-dt=gifters]");
     if (fresh) box.replaceWith(fresh);
   }, 200);
@@ -4342,6 +4398,7 @@ function renderEventTrade(x) {
       <div class="chart-card wide"><div class="chart-head"><div><b>ポイントの重ね合わせ</b><div class="chart-sub">記録の無い時刻は線が切れます。下のルームの名前を押すと、線を消したり出したりできます</div></div></div>
         ${times.length ? xAxisAttrs(lineChart(times, shown(lineSeries).length ? shown(lineSeries) : [{ ...lineSeries[0], values: times.map(() => null) }], { width: full }), times[0], times[times.length - 1], 46, Math.round(full) - 54, 198) : chartEmpty("この期間には記録がありません")}${toggleLegend(lineSeries)}</div>
     </div>
+    ${tradeGifters(x)}
     <h3>値上がり率の一覧 <small class="muted">直近 ${recentH ?? 6} 時間の増え方 (今のポイントの多い ${num(x.movers.length)} ルーム)</small></h3>
     ${dataTable("ep-movers", [
       { label: "ルーム", value: (m) => m.name, html: (m) => `<a href="#" data-trade-pick="${esc(m.room_id)}">${esc(m.name)}</a>`, cls: "name" },
@@ -4353,6 +4410,36 @@ function renderEventTrade(x) {
     ], x.movers, { sort: 2, limit: 20, csvName: `イベント_${x.event_id}_値上がり率`,
       note: "前日比 = 直近の 1 時間あたり ÷ 前の日の同じ時間帯の 1 時間あたり (夜は少なく夜の配信の時間は多いので、同じ時間帯どうしで比べます)。記録の無いルームは「—」(0 とはしません)。ルームの名前を押すと、上のチャートに出します" })}
   </div>`;
+}
+// ギフターの動き (記録しているルームだけ) と、終盤の跳ね (終わる前 3 時間の細かい推移から)
+function tradeGifters(x) {
+  const g = x.gifters, late = x.late, me = x.room;
+  let h = "";
+  if (late && late.jumps.length) {
+    h += `<h3>終盤の跳ね <small class="muted">${esc(me.name)} ・ 終わる前 3 時間の細かい記録 (最後の 1 分は 2 秒ごと) で、1 回の間に最後のポイントの 2% 以上増えた所</small></h3>`
+      + dataTable("ep-late", [
+        { label: "終わる何秒前", num: true, value: (j) => j.before_end, html: (j) => j.before_end >= 0 ? `<b>${num(j.before_end)}</b> 秒前` : `<span class="uid">終わった ${num(-j.before_end)} 秒後の記録</span>` },
+        { label: "増えた pt", num: true, value: (j) => j.gain, html: (j) => `<b>${num(j.gain)}</b>` },
+        { label: "最後の pt に対して", num: true, value: (j) => j.share, html: (j) => pctText(j.share) },
+        { label: "記録の間", num: true, value: (j) => j.seconds, html: (j) => `${num(j.seconds)} 秒` },
+      ], late.jumps, { sort: 1, limit: 8, csvName: `イベント_${x.event_id}_終盤の跳ね`,
+        note: `最後の 1 分に増えた分: ${num(late.last_minute)} pt。1 手 300 万 = 10 万 SG × 10 連 × 3 倍 (docs/戦術メモ.md)。記録の間が長い所は、何回かの投げがまとまって見えます` });
+  } else if (late) {
+    h += `<div class="hint">終盤の跳ね: 終わる前 3 時間の記録に、大きな跳ねはありません (最後の 1 分に増えた分 ${num(late.last_minute)} pt)。</div>`;
+  }
+  if (g && g.hours.length) {
+    const rows = g.hours.slice(-48).reverse();
+    h += `<h3>ギフターの動き <small class="muted">${esc(me.name)} は記録しているルームなので、ギフト 1 件ずつから。イベントの間に ${num(g.senders)} 人・${num(g.gifts)} 回</small></h3>`
+      + dataTable("ep-gifters", [
+        { label: "時刻", value: (r) => r.t0, html: (r) => esc(tm(r.t0, true)) },
+        { label: "送った人", num: true, value: (r) => r.senders, html: (r) => `<b>${num(r.senders)}</b>` },
+        { label: "ギフトの回数", num: true, value: (r) => r.gifts, html: (r) => num(r.gifts) },
+        { label: "pt (倍率未反映)", num: true, value: (r) => r.points, html: (r) => num(r.points) },
+        { label: "1 人がいちばん多く占めた割合", num: true, value: (r) => r.top_share, html: (r) => r.top_share == null ? "—" : `${pctText(r.top_share)}${r.top_share >= 0.5 ? ' <span class="tag warn">1 人が半分以上</span>' : ""}` },
+      ], rows, { sort: 0, limit: 24, csvName: `イベント_${x.event_id}_ギフターの動き`,
+        note: "新しい時刻が上 (直近 48 時間まで)。「1 人が半分以上」の時間は、ルームの伸びをほぼ 1 人で作っています。pt はギフトの一覧の値 × 個数で、イベントの倍率は掛けていません" });
+  }
+  return h;
 }
 // 凡例を押すと、その線を消したり出したりする (押した名前は trade.hidden に覚える)
 const toggleLegend = (series) => `<div class="chart-legend">${series.map((x) => `<button type="button" class="legend-btn${trade.hidden.has(x.name) ? " off" : ""}" data-trade-hide="${esc(x.name)}" aria-pressed="${!trade.hidden.has(x.name)}"><i style="background:${x.color}"></i>${esc(x.name)}</button>`).join("")}</div>`;
@@ -4635,8 +4722,34 @@ async function showSeries(id) {
 
 /* ------------------------------------------------------------ 収集 */
 let collectTimer = null;
+let weekly = null;
+async function loadWeekly() {
+  try {
+    weekly = await api("/api/research/weekly");
+  } catch (e) { $("#w-numbers").innerHTML = errorHtml(e); return; }
+  const d = weekly, gb = (b) => `${((b || 0) / 1e9).toFixed(2)}GB`;
+  const last = d.backup.last || {};
+  const tiles = [
+    d.disk ? tile("ディスクの空き", gb(d.disk.free), `全体 ${gb(d.disk.total)} ・ 使用 ${Math.round(d.disk.used / d.disk.total * 100)}%`, d.disk.free < 3e9 ? "warn" : "") : "",
+    tile("最後の写し", last.at ? tm(last.at, true).slice(0, 11) : "—", last.at ? (last.ok ? "作れた" : `作れなかった${last.reason ? ": " + esc(last.reason) : ""}`) : "記録なし", last.at && (!last.ok || Date.now() / 1000 - last.at > 2 * 86400) ? "warn" : ""),
+    tile(".gz にしまったファイル", `${num((d.packed.gifts || 0) + (d.packed.live_events || 0))} <small>個</small>`, `ギフト ${num(d.packed.gifts || 0)} ・ 来場など ${num(d.packed.live_events || 0)}`),
+    tile("動いている版", esc(d.version || "不明")),
+  ].join("");
+  $("#w-numbers").innerHTML = `<div class="tiles">${tiles}</div>
+    <div class="hint">記録の大きさ: ${Object.entries(d.sizes).sort((a, b) => b[1] - a[1]).map(([n, v]) => `${esc(n)} ${gb(v)}`).join("・") || "—"}</div>
+    <div class="hint">1 日の増え方 (最近 7 日): ${d.growth.map((g) => `${esc(g.name)} ${Math.round(g.per_day / 1e6)}MB`).join("・") || "1 日分たまるまでは出ません"}</div>
+    <div class="hint">直近 ${num(d.tries_days)} 日に終わったイベントの、貢献ランキングを読んだ結果: ${d.tries.map((x) => `${esc(x.status)} ${num(x.count)}`).join("・") || "—"}</div>
+    <div class="hint">${tm(d.at, true)} に数えた分</div>`;
+}
+$("#w-copy").addEventListener("click", async () => {
+  if (!weekly) await loadWeekly();
+  if (!weekly) return;
+  try { await navigator.clipboard.writeText(weekly.text); toast("報告用の文を写しました"); }
+  catch (e) { prompt("この文を写してください", weekly.text); }
+});
 async function showCollect() {
   loadLogs();
+  if (!weekly || Date.now() / 1000 - weekly.at > 1800) loadWeekly();
   loadAcc().then(renderAcc);
   clearTimeout(collectTimer);
   try {

@@ -1708,3 +1708,66 @@ def test_sweep_reads_owner_profiles_in_level_order(tmp_path):
     with research_store.Store(tmp_path) as s:
         assert s.one("SELECT room_id FROM user_rooms WHERE user_id=2")[0] == 5
         assert s.scalar("SELECT COUNT(*) FROM owner_todo") == 0
+
+
+def test_period_ranking_by_year_and_month(tmp_path):
+    """年は月の合計、月はその月だけ。退会した人と、これから先の月は出さない。"""
+    with Store(tmp_path) as s:
+        s.conn.executemany("INSERT INTO users(user_id, name) VALUES (?, ?)", [
+            (1, "一年"), (2, "二年"), (3, "三年"), (4, "未来"), (5, "退会済みユーザー")])
+        s.conn.executemany("INSERT INTO user_month(user_id, month, points) VALUES (?, ?, ?)", [
+            (1, "2020-01", 100), (1, "2020-06", 50),
+            (2, "2020-01", 80), (2, "2020-06", 200),
+            (3, "2020-06", 10),
+            (4, "2099-01", 99999),
+            (5, "2020-01", 50000),
+        ])
+    empty = research.period_ranking(tmp_path)
+    assert empty["period"] is None and empty["rows"] == []
+    assert 2020 in empty["years"] and 2099 not in empty["years"]
+    assert empty["months"]["2020"] == ["2020-01", "2020-06"]
+    year = research.period_ranking(tmp_path, year="2020")
+    assert [(r["user_id"], r["points"], r["rank"]) for r in year["rows"]] == [(2, 280, 1), (1, 150, 2), (3, 10, 3)]
+    june = research.period_ranking(tmp_path, month="2020-06")
+    assert [(r["user_id"], r["points"]) for r in june["rows"]] == [(2, 200), (1, 50), (3, 10)]
+    jan = research.period_ranking(tmp_path, month="2020-01")
+    assert [(r["user_id"], r["points"]) for r in jan["rows"]] == [(1, 100), (2, 80)]
+    with pytest.raises(ValueError):
+        research.period_ranking(tmp_path, year="20")
+    with pytest.raises(ValueError):
+        research.period_ranking(tmp_path, month="2020-13")
+    # 同じ問い合わせは使い回す (年は 1 年分を数えるので)
+    assert research.period_ranking(tmp_path, year="2020") is year
+
+
+def test_weekly_numbers_for_the_report(tmp_path):
+    """週の数字: 記録の大きさ・.gz の数・取得の結果の内訳を数え、報告に貼る文を作る。30 分は使い回す。"""
+    now = time.time()
+    (tmp_path / "gifts").mkdir()
+    (tmp_path / "gifts" / "a.jsonl").write_text("x" * 100)
+    (tmp_path / "gifts" / "a.202610.jsonl.gz").write_bytes(b"y" * 10)
+    with Store(tmp_path) as s:
+        s.upsert_events([{"event_id": 1, "name": "e", "start": now - 5 * 86400, "end": now - 86400}])
+        s.set_event_rooms(1, [{"room_id": 1, "point": 10, "rank": 1}, {"room_id": 2, "point": 5, "rank": 2}], now)
+        s.conn.execute("UPDATE room_events SET try_status='ok' WHERE room_id=1")
+    research._weekly_cache.clear()
+    d = research.weekly_numbers(tmp_path, now)
+    assert d["sizes"]["gifts"] == 110 and d["packed"]["gifts"] == 1
+    assert {t["status"]: t["count"] for t in d["tries"]} == {"ok": 1, "(記録なし)": 1}
+    assert "サーバーの数字" in d["text"] and "ok 1" in d["text"]
+    assert research.weekly_numbers(tmp_path, now + 60) is d
+
+
+def test_coverage_splits_confirmed_and_unchecked_rankings(tmp_path):
+    """集まり具合: 取り終えた回を、確かめて取れた・SHOWROOM に無かった・確かめていない (前からある行など) に分けて数える。"""
+    now = time.time()
+    with Store(tmp_path) as s:
+        s.upsert_events([{"event_id": 1, "name": "e", "start": now - 9 * 86400, "end": now - 2 * 86400}])
+        s.set_event_rooms(1, [{"room_id": r, "point": 10, "rank": r} for r in (1, 2, 3)], now)
+        s.conn.execute("UPDATE room_events SET final=1")
+        s.conn.execute("UPDATE room_events SET ok_at=? WHERE room_id=1", (now,))
+        s.conn.execute("UPDATE room_events SET gone_at=? WHERE room_id=2", (now,))
+        c = research._coverage(s, now)
+    m = [x for x in c["months"] if x["done"]][0]
+    assert (m["done"], m["confirmed"], m["gone"], m["unchecked"]) == (3, 1, 1, 1)
+    assert c["years"][0]["unchecked"] == 1

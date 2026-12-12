@@ -129,6 +129,12 @@ def test_event_chart_reads_by_room_and_by_time(traced):
     once._done.clear()
     check(traced, lambda d: event_chart.event_chart(d, "1", room="2", compare=["3", "5"], support=["k4"]))
     check(traced, lambda d: event_chart.event_chart(d, "2"))
+    # 記録しているルームのギフターの動き (gift_events をルームと時刻で) と、終盤の跳ね (event_final を主キーで)
+    with Store(traced[0]) as s:
+        s.conn.execute("INSERT INTO gift_events(user_id, at, room_key, gift_id, num) VALUES (1, ?, 'k2', 1, 1)", (NOW - 15 * DAY,))
+        s.conn.execute("INSERT INTO event_final(event_id, at, room_id, point, rank) VALUES (1, ?, 2, 5, 1)", (NOW - 10 * DAY - 9,))
+    once._done.clear()
+    check(traced, lambda d: event_chart.event_chart(d, "1", room="2"))
 
 
 def test_saving_does_not_read_whole_tables(traced):
@@ -379,6 +385,18 @@ def test_heatmaps_do_not_read_whole_tables(traced):
     check(traced, run)
 
 
+def test_period_ranking_uses_indexes(traced):
+    """年・月の順位は、user_month と users を全部読まない。"""
+    def run(d):
+        with Store(d) as s:
+            s.conn.execute("INSERT INTO users(user_id, name) VALUES (1, 'a')")
+            s.conn.execute("INSERT INTO user_month(user_id, month, points) VALUES (1, '2020-06', 10)")
+        research.period_ranking(d)
+        research.period_ranking(d, year="2020")
+        research.period_ranking(d, month="2020-06")
+    check(traced, run)
+
+
 def test_news_does_not_read_whole_tables(traced):
     from showroom_keeper import news
 
@@ -583,3 +601,8 @@ def test_backtest_decisive_reads_one_person_and_rounds_by_key(traced):
         for u in users:
             backtest.decisive(s, u, 0, NOW + 3 * DAY)
     assert any("event_rounds b" in q for q, _ in seen) and full_scans(state_dir, seen) == []
+
+
+def test_weekly_numbers_use_indexes(traced):
+    """週の数字 (管理画面の「収集」) は、大きな表を全部読まない。"""
+    check(traced, lambda d: research.weekly_numbers(d))

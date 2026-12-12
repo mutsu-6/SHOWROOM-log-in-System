@@ -115,3 +115,25 @@ def test_momentum_compares_with_the_same_hours_of_the_day_before():
     assert ec._momentum((10300, 30 * H), None, (4000, 0), (4300, 6 * H))["ratio"] is None  # 直近の記録が無い
     assert ec._momentum((10300, 30 * H), (10000, 24 * H), None, None)["ratio"] is None  # 前の日の記録が無い
     assert ec._momentum((10300, 30 * H), (10000, 24 * H), (4000, 0), (4000, 6 * H))["ratio"] is None  # 前の日に 0 (割れない)
+
+
+def test_chart_shows_gifters_by_hour_and_late_jumps(tmp_path):
+    """記録しているルームなら 1 時間ごとの送った人の数と 1 人の割合。終わる前の細かい推移からは、終盤の跳ね (終わる何秒前か)。"""
+    once._done.clear()
+    end = NOW - 600
+    with Store(tmp_path) as s:
+        s.upsert_rooms([{"room_id": 1, "key": "k1", "name": "ルーム1"}, {"room_id": 2, "key": "k2", "name": "ルーム2"}], "live", NOW)
+        s.upsert_events([{"event_id": 6, "name": "終わった", "start": end - 5 * H, "end": end}])
+        for k in range(5):
+            s.add_progress(6, [{"room_id": 1, "point": 1000 * k, "rank": 1}, {"room_id": 2, "point": 10 * k, "rank": 2}], end - (4 - k) * H)
+        h0 = int((end - 2 * H) // H * H)
+        s.conn.executemany("INSERT INTO gift_events(user_id, at, room_key, gift_id, num) VALUES (?, ?, 'k1', 1, 1)",
+                           [(7, h0 + 10, ), (7, h0 + 20), (8, h0 + 30)])
+        s.conn.executemany("INSERT INTO event_final(event_id, at, room_id, point, rank) VALUES (6, ?, 1, ?, 1)",
+                           [(end - 30, 3000), (end - 28, 3000), (end - 8, 4000), (end - 6, 4000)])
+    d = ec.event_chart(tmp_path, 6, room="1")
+    g = d["gifters"]
+    assert g["senders"] == 2 and g["gifts"] == 3 and g["hours"][0]["senders"] == 2
+    assert d["late"]["jumps"][0]["gain"] == 1000 and d["late"]["jumps"][0]["before_end"] == 8
+    assert d["late"]["last_minute"] == 1000
+    assert ec.event_chart(tmp_path, 6, room="2")["gifters"] is None  # 記録していないルーム

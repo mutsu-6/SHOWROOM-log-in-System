@@ -1111,6 +1111,86 @@ def _get_base(state_dir: Path) -> list[Any] | None:
     return hit
 
 
+PERIOD_LIMIT = 300  # 年・月の順位に出す人数 (一覧の上位と同じ)
+PERIOD_TTL = 1800  # 年・月の順位を使い回す秒数 (年は 1 年分の行を数えるので、そのたびには数え直さない)
+_period_cache: dict[Any, tuple[float, dict[str, Any]]] = {}
+
+
+def _period_ok(text: str, month: bool) -> bool:
+    """年は 2026、月は 2026-12。"""
+    if month:
+        return len(text) == 7 and text[4] == "-" and text[:4].isdigit() and text[5:].isdigit() and 1 <= int(text[5:]) <= 12
+    return len(text) == 4 and text.isdigit()
+
+
+def period_ranking(state_dir: Path, year: str | None = None, month: str | None = None,
+                   limit: int = PERIOD_LIMIT) -> dict[str, Any]:
+    """ギフターの順位を、年または月で出す。
+
+    点数は user_month (イベントの貢献ポイントを、イベントが終わった月で足したもの)。
+    年を選ぶとその年の合計、月を選ぶとその月だけ。何も選ばなければ、選べる年と月だけ返す。
+    """
+    if month:
+        if not _period_ok(month, True):
+            raise ValueError("月は 2026-12 のように指定してください")
+        year = None
+    elif year and not _period_ok(year, False):
+        raise ValueError("年は 2026 のように指定してください")
+    limit = max(1, min(500, int(limit)))
+    key = (str(Path(state_dir).resolve()), year, month, limit)
+    hit = _period_cache.get(key)
+    if hit and time.time() - hit[0] < PERIOD_TTL:
+        return hit[1]
+    with Store(state_dir) as s:
+        this = datetime.now(JST).strftime("%Y-%m")
+        # 選べる月は、データのある今までの月。月の索引で「次の月」を 1 回ずつ引く (月の数だけ。全部の行を読まない)
+        by_year: dict[str, list[str]] = {}
+        m = s.scalar("SELECT MIN(month) FROM user_month WHERE month<=?", (this,), default=None)
+        while m:
+            by_year.setdefault(m[:4], []).append(m)
+            m = s.scalar("SELECT MIN(month) FROM user_month WHERE month>? AND month<=?", (m, this), default=None)
+        rows: list[dict[str, Any]] = []
+        period = month or year
+        if month:
+            raw = s.all("""SELECT user_id, points FROM user_month INDEXED BY user_month_points
+                           WHERE month=? AND points>0 ORDER BY points DESC, user_id LIMIT ?""", (month, limit + 40))
+            rows = _period_rows(s, raw, limit)
+        elif year:
+            raw = s.all("""SELECT user_id, SUM(points) AS points FROM user_month INDEXED BY user_month_month
+                           WHERE month>=? AND month<=? AND points>0 GROUP BY user_id
+                           ORDER BY points DESC, user_id LIMIT ?""", (f"{year}-01", f"{year}-12", limit + 40))
+            rows = _period_rows(s, raw, limit)
+    out = {"years": [int(y) for y in sorted(by_year, reverse=True)],
+           "months": {y: sorted(ms) for y, ms in by_year.items()},
+           "period": period, "rows": rows, "limit": limit, "at": time.time()}
+    if len(_period_cache) > 50:
+        _period_cache.clear()
+    _period_cache[key] = (time.time(), out)
+    return out
+
+
+def _period_rows(s: Store, raw: list[Any], limit: int) -> list[dict[str, Any]]:
+    """退会した人を除き、名前を付けて順位を付ける。"""
+    ids = [int(r["user_id"]) for r in raw]
+    names: dict[int, str] = {}
+    for part in _chunks(ids):
+        marks = ",".join("?" * len(part))
+        names.update({int(r["user_id"]): r["name"] or "" for r in s.all(
+            f"SELECT user_id, name FROM users WHERE user_id IN ({marks})", part)})
+    out = []
+    for r in raw:
+        uid = int(r["user_id"])
+        name = names.get(uid) or ""
+        if name in LEFT_NAMES:
+            continue
+        out.append({"user_id": uid, "name": name or "(名前なし)", "points": int(r["points"])})
+        if len(out) >= limit:
+            break
+    for i, row in enumerate(out, 1):
+        row["rank"] = i
+    return out
+
+
 def analyze(state_dir: Path, support: list[str], limit: int = 300, max_age: float = ANALYSIS_TTL) -> dict[str, Any]:
     """集めた情報をギフターとルームの両方から分析する。
 
@@ -1686,7 +1766,10 @@ def _refresh_coverage(state_dir: Path, key: str) -> None:
 
 
 def _coverage(s: Store, now: float) -> dict[str, Any]:
-    rows = s.all(f"""SELECT {MONTH_SQL} AS month, SUM(re.final=1) AS done, SUM({PENDING_RANKING}) AS pending
+    # done のうち、確かめて取れた回 (ok_at。200 で 1 人以上) と、取り終えた印はあるが中身を確かめていない回
+    # (取得の結果の欄ができる前の行・空や形の違う答え) を分けて数える (12-07 の週の報告の提案 5)
+    rows = s.all(f"""SELECT {MONTH_SQL} AS month, SUM(re.final=1) AS done, SUM({PENDING_RANKING}) AS pending,
+                            SUM(re.final=1 AND re.ok_at IS NOT NULL) AS confirmed, SUM(re.final=1 AND re.gone_at IS NOT NULL) AS gone
                      FROM room_events re JOIN events e USING(event_id)
                      WHERE e.end IS NOT NULL AND e.end < ? AND e.show_ranking=1 GROUP BY month ORDER BY month""",
                  (now - 3600, RANKING_RETRIES, now - 3600))
@@ -1706,13 +1789,16 @@ def _coverage(s: Store, now: float) -> dict[str, Any]:
     this_month = _month(now)
     last_full = _add_months(this_month, -1)
     by_month = {r["month"]: (r["done"] or 0, r["pending"] or 0) for r in rows}
+    checked = {r["month"]: (r["confirmed"] or 0, r["gone"] or 0) for r in rows}
     months = []
     if by_month:
         m = min(by_month)
         while m <= this_month:
             done, pending = by_month.get(m, (0, 0))
             ratio = done / (done + pending) if done + pending else None
+            confirmed, gone = checked.get(m, (0, 0))
             months.append({"month": m, "done": done, "pending": pending, "ratio": None if ratio is None else round(ratio, 3),
+                           "confirmed": confirmed, "gone": gone, "unchecked": max(0, done - confirmed - gone),
                            "complete": m < this_month and rooms_ok and m >= read_from and (ratio is None or ratio >= COMPLETE_RATIO)})
             m = _add_months(m, 1)
     complete_from = None
@@ -1722,7 +1808,10 @@ def _coverage(s: Store, now: float) -> dict[str, Any]:
         complete_from = row["month"]
     years: dict[str, dict[str, Any]] = {}
     for row in months:
-        y = years.setdefault(row["month"][:4], {"year": int(row["month"][:4]), "done": 0, "pending": 0, "months": 0, "complete": 0})
+        y = years.setdefault(row["month"][:4], {"year": int(row["month"][:4]), "done": 0, "pending": 0, "months": 0, "complete": 0,
+                                                "confirmed": 0, "gone": 0, "unchecked": 0})
+        for k in ("confirmed", "gone", "unchecked"):
+            y[k] += row[k]
         y["done"] += row["done"]
         y["pending"] += row["pending"]
         y["months"] += 1
@@ -2263,3 +2352,104 @@ JOB = ResearchJob()
 def research_keys(cfg: Any) -> list[str]:
     """情報を集めるルーム (応援しているルーム → 調べるルームの順)。"""
     return list(dict.fromkeys([*cfg.support_rooms, *cfg.research_rooms]))
+
+
+# ------------------------------------------------------------------ 週の数字 (管理画面の「収集」)
+WEEKLY_TTL = 1800  # 週の数字を使い回す秒数 (フォルダの大きさを数えるので、そのたびには数え直さない)
+WEEKLY_DAYS = 14  # 貢献ランキングを読んだ結果の内訳を見る日数
+_weekly_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+def _tree_size(path: Path) -> tuple[int, int]:
+    """フォルダ (またはファイル) のバイト数と、.gz にしまったファイルの数。"""
+    if path.is_file():
+        return path.stat().st_size, 0
+    total = packed = 0
+    for root, _, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.path.getsize(os.path.join(root, name))
+            except OSError:
+                continue
+            packed += name.endswith(".jsonl.gz")
+    return total, packed
+
+
+def weekly_numbers(state_dir: Path, now: float | None = None) -> dict[str, Any]:
+    """毎週の報告の前提になるサーバーの数字 (読むだけ)。`docs/報告/データ_YYYY-MM-DD.md` に写す文も返す。
+
+    サーバーに入れる AI がいないため、5 週以上サーバーの数字が報告に無かった (2026-12-07 の週の報告の提案 2)。
+    ディスクの空き・記録の大きさ・増え方・最後の写し・.gz にしまえた数・取得の結果の内訳・動いている版を出す。
+    ギフターの名前・ID は出さない。SHOWROOM には問い合わせない。SQL は索引で読むものだけ。
+    """
+    import shutil
+
+    from . import backup
+
+    state_dir = Path(state_dir)
+    now = time.time() if now is None else now
+    key = str(state_dir.resolve())
+    hit = _weekly_cache.get(key)
+    if hit and now - hit[0] < WEEKLY_TTL:
+        return hit[1]
+    try:
+        du = shutil.disk_usage(state_dir)
+        disk = {"total": du.total, "used": du.used, "free": du.free}
+    except OSError:
+        disk = None
+    sizes, packed = {}, {}
+    for name in backup.WATCHED:
+        p = state_dir / name
+        if p.exists():
+            sizes[name], packed[name] = _tree_size(p)
+    db = db_path(state_dir)
+    wal = db.with_name(db.name + "-wal")
+    if wal.exists():
+        sizes["research.db-wal"] = wal.stat().st_size
+    last = backup.last_backup(state_dir) or {}
+    copies = [{"name": p.name, "bytes": p.stat().st_size} for p in backup.copies(state_dir)]
+    growth = [{"name": n, "per_day": round(v)} for n, v in backup.growth(state_dir, now)[:12]]
+    try:
+        version = (Path(__file__).with_name("VERSION")).read_text(encoding="utf-8").strip()
+    except OSError:
+        version = None
+    tries: list[dict[str, Any]] = []
+    with Store(state_dir) as s:
+        # 直近 WEEKLY_DAYS 日に終わったイベント (終わる時刻の索引) × 参加ルーム (イベントの索引) の、最後に読んだ結果
+        for r in s.all("""SELECT COALESCE(r.try_status, '(記録なし)') AS st, COUNT(*) AS n FROM events e
+                          JOIN room_events r ON r.event_id=e.event_id WHERE e.end BETWEEN ? AND ? GROUP BY 1 ORDER BY 2 DESC""",
+                       (now - WEEKLY_DAYS * 86400, now)):
+            tries.append({"status": r["st"], "count": r["n"]})
+        search = s.meta("search_index") or {}
+    out = {"at": now, "version": version, "disk": disk, "sizes": sizes, "packed": packed, "growth": growth,
+           "backup": {"last": last, "copies": copies}, "tries": tries, "tries_days": WEEKLY_DAYS,
+           "search_done": sorted(search.get("done") or [])}
+    out["text"] = _weekly_text(out)
+    _weekly_cache[key] = (now, out)
+    return out
+
+
+def _weekly_text(d: dict[str, Any]) -> str:
+    """`docs/報告/データ_YYYY-MM-DD.md` に貼る文。"""
+    gb = lambda b: f"{(b or 0) / 1e9:.2f}GB"  # noqa: E731
+    when = datetime.fromtimestamp(d["at"], JST)
+    lines = [f"# サーバーの数字 {when:%Y-%m-%d}", "",
+             f"{when:%Y-%m-%d %H:%M} (日本時間) に、管理画面の「収集」の「週の数字」から写した。読むだけで数えた。ギフターの名前・ID は入っていない。", "",
+             f"- 動いている版: {d['version'] or '不明'}"]
+    if d["disk"]:
+        lines.append(f"- ディスク: 空き {gb(d['disk']['free'])} / 全体 {gb(d['disk']['total'])} (使用 {d['disk']['used'] / d['disk']['total'] * 100:.0f}%)")
+    lines.append("- 記録の大きさ: " + "・".join(f"{n} {gb(v)}" for n, v in sorted(d["sizes"].items(), key=lambda x: -x[1])))
+    lines.append("- .gz にしまったファイル: " + "・".join(f"{n} {v} 個" for n, v in d["packed"].items() if n in ("gifts", "live_events")))
+    if d["growth"]:
+        lines.append("- 1 日の増え方 (最近 7 日): " + "・".join(f"{g['name']} {g['per_day'] / 1e6:.0f}MB" for g in d["growth"]))
+    last = d["backup"]["last"]
+    if last:
+        at = datetime.fromtimestamp(last["at"], JST).strftime("%m-%d %H:%M") if last.get("at") else "?"
+        lines.append(f"- 最後の写し: {at} ・ {'作れた' if last.get('ok') else '作れなかった'}"
+                     f"{' ・ ' + str(last.get('reason')) if last.get('reason') else ''}")
+    lines.append("- 残っている写し: " + ("・".join(f"{c['name']} {gb(c['bytes'])}" for c in d["backup"]["copies"]) or "無し"))
+    lines.append(f"- 直近 {d['tries_days']} 日に終わったイベントの、貢献ランキングを読んだ結果: "
+                 + ("・".join(f"{t['status']} {t['count']}" for t in d["tries"]) or "無し"))
+    lines.append("- 検索の索引を入れ終わった所: " + ("・".join(d["search_done"]) or "無し"))
+    lines += ["", "Docker の作り直しのキャッシュの大きさは、コンテナの中からは測れない (サーバーで `sudo docker system df`)。"]
+    return "\n".join(lines) + "\n"
