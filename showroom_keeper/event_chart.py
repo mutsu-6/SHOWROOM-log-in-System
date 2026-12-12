@@ -9,7 +9,11 @@
   (試しのデータで、夜中に見ると全ルームが 0.3 倍になった)。今のペースが続いた時の見込み (予測)
 - 値上がり率の一覧: 参加ルーム全体の、直近 6 時間の増え方 (時刻ごとの全ルームの記録を 4 回分だけ読む)
 
-ポイントは SHOWROOM のイベントのポイントそのまま (倍率は入っている) で、掛け直さない。
+- ギフターの動き (2026-12-12): 記録しているルームなら、1 時間ごとに「送った人の数・ギフトの回数・いちばん多く送った人の割合」を、
+  記録したギフト 1 件ずつ (gift_events。ルームと時刻の索引) から出す。終わる前 3 時間の細かい推移 (event_final) から、
+  短い間に大きく跳ねた所 (一気投げ) を、終わる何秒前かと一緒に出す (12-07 の週の報告の提案 4。ラスト 1 分の型の入口)
+
+ポイントは SHOWROOM のイベントのポイントそのまま (倍率は入っている) で、掛け直さない。記録したギフトの pt は倍率を掛ける前の数。
 読むのは、索引で引ける分だけ: ルームごとの推移 (主キー event_id, room_id) と、時刻ごとの全ルーム (event_progress_at) を 3 回。
 """
 
@@ -28,6 +32,8 @@ JST = 9 * 3600
 COMPARE_MAX = 4  # 重ねて比べられるルームの数
 MOVERS = 300  # 値上がり率の一覧に出すルームの数 (今のポイントの多い順)
 CACHE = 120  # 同じイベント・ルームの結果を使い回す時間 (秒。推移は 1 時間ごとにしか増えない)
+JUMPS = 8  # 終盤の跳ねを出す数 (大きい順)
+JUMP_SHARE = 0.02  # 終盤の跳ね: 1 回の間の増え方が、そのルームの最後のポイントのこれだけ以上
 
 
 def event_chart(state_dir: Path, event_id: Any, room: Any = None, compare: list[Any] | None = None,
@@ -234,7 +240,55 @@ def _event_chart(state_dir: Path, eid: int, room: Any, compare: list[int], suppo
                     stats["need_rate"] = up["rate"] + gap / left  # 上のルームが今のペースのままなら、抜くのに要る 1 時間あたり
         if below is not None:
             stats["below_gap"] = latest[rid][0] - latest[below][0]
-        return {**base, "room": {"room_id": rid, "key": key, "name": name, "first_at": mine[0][0] if mine else None,
+        gifters = _gifters(s, state_dir, key, e["start"], e["end"] or now) if key else None
+        late = _late_jumps(s, eid, rid, e["end"]) if e["end"] else None
+        return {**base, "gifters": gifters, "late": late,
+                "room": {"room_id": rid, "key": key, "name": name, "first_at": mine[0][0] if mine else None,
                                  "first_point": mine[0][1] if mine else None},
                 "stats": stats, "bars": {"1h": st, "6h": buckets(st, 6 * 3600), "1d": buckets(st, 86400)},
                 "candles": candles(mine), "times": times, "lines": out_lines, "movers": movers, "recent": recent}
+
+
+def _gifters(s: Store, state_dir: Path, key: str, start: float, end: float) -> dict[str, Any] | None:
+    """記録しているルームの、イベントの間の 1 時間ごとのギフターの動き。記録していないルームは None。
+    名前・ID は返さない (人数と割合だけ)。pt はギフトの一覧の値 × 個数 (倍率を掛ける前)。"""
+    from .listing import _points, _read_catalog
+
+    rows = s.all("SELECT at, user_id, gift_id, num FROM gift_events WHERE room_key=? AND at BETWEEN ? AND ? ORDER BY at",
+                 (key, start, end))
+    if not rows:
+        return None
+    catalog = (_read_catalog(state_dir) or ({}, {}))[0]
+    hours: dict[int, dict[int, int]] = {}
+    gifts: dict[int, int] = {}
+    for at, uid, gid, n in rows:
+        h = int(at // 3600 * 3600)
+        pt = _points(catalog, {"gift_id": gid, "num": n})[0]
+        hours.setdefault(h, {})
+        hours[h][uid] = hours[h].get(uid, 0) + pt
+        gifts[h] = gifts.get(h, 0) + 1
+    out = []
+    for h in sorted(hours):
+        per = hours[h]
+        total = sum(per.values())
+        out.append({"t0": h, "t1": h + 3600, "senders": len(per), "gifts": gifts[h], "points": total,
+                    "top_share": round(max(per.values()) / total, 3) if total else None})
+    return {"hours": out, "senders": len({r[1] for r in rows}), "gifts": len(rows)}
+
+
+def _late_jumps(s: Store, eid: int, rid: int, end: float) -> dict[str, Any] | None:
+    """終わる前 3 時間の細かい推移 (event_final。最後の 1 分は 2 秒ごと) から、短い間に大きく跳ねた所。記録が無ければ None。"""
+    rows = s.all("SELECT at, point FROM event_final WHERE event_id=? AND room_id=? ORDER BY at", (eid, rid))
+    if len(rows) < 2:
+        return None
+    last = rows[-1][1] or 0
+    jumps = []
+    for (a0, p0), (a1, p1) in zip(rows, rows[1:]):
+        gain = (p1 or 0) - (p0 or 0)
+        if last and gain >= JUMP_SHARE * last:
+            jumps.append({"at": a1, "seconds": round(a1 - a0), "gain": gain, "before_end": round(end - a1), "share": round(gain / last, 3)})
+    jumps.sort(key=lambda j: -j["gain"])
+    within = [r for r in rows if r[0] <= end]
+    final_pt = within[-1][1] if within else last
+    return {"jumps": jumps[:JUMPS], "rows": len(rows), "last_minute": (final_pt or 0) - next((p for a, p in within if a >= end - 60), final_pt or 0),
+            "from": rows[0][0], "to": rows[-1][0]}

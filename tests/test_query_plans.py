@@ -129,6 +129,12 @@ def test_event_chart_reads_by_room_and_by_time(traced):
     once._done.clear()
     check(traced, lambda d: event_chart.event_chart(d, "1", room="2", compare=["3", "5"], support=["k4"]))
     check(traced, lambda d: event_chart.event_chart(d, "2"))
+    # 記録しているルームのギフターの動き (gift_events をルームと時刻で) と、終盤の跳ね (event_final を主キーで)
+    with Store(traced[0]) as s:
+        s.conn.execute("INSERT INTO gift_events(user_id, at, room_key, gift_id, num) VALUES (1, ?, 'k2', 1, 1)", (NOW - 15 * DAY,))
+        s.conn.execute("INSERT INTO event_final(event_id, at, room_id, point, rank) VALUES (1, ?, 2, 5, 1)", (NOW - 10 * DAY - 9,))
+    once._done.clear()
+    check(traced, lambda d: event_chart.event_chart(d, "1", room="2"))
 
 
 def test_saving_does_not_read_whole_tables(traced):

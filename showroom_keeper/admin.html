@@ -4397,6 +4397,7 @@ function renderEventTrade(x) {
       <div class="chart-card wide"><div class="chart-head"><div><b>ポイントの重ね合わせ</b><div class="chart-sub">記録の無い時刻は線が切れます。下のルームの名前を押すと、線を消したり出したりできます</div></div></div>
         ${times.length ? xAxisAttrs(lineChart(times, shown(lineSeries).length ? shown(lineSeries) : [{ ...lineSeries[0], values: times.map(() => null) }], { width: full }), times[0], times[times.length - 1], 46, Math.round(full) - 54, 198) : chartEmpty("この期間には記録がありません")}${toggleLegend(lineSeries)}</div>
     </div>
+    ${tradeGifters(x)}
     <h3>値上がり率の一覧 <small class="muted">直近 ${recentH ?? 6} 時間の増え方 (今のポイントの多い ${num(x.movers.length)} ルーム)</small></h3>
     ${dataTable("ep-movers", [
       { label: "ルーム", value: (m) => m.name, html: (m) => `<a href="#" data-trade-pick="${esc(m.room_id)}">${esc(m.name)}</a>`, cls: "name" },
@@ -4408,6 +4409,36 @@ function renderEventTrade(x) {
     ], x.movers, { sort: 2, limit: 20, csvName: `イベント_${x.event_id}_値上がり率`,
       note: "前日比 = 直近の 1 時間あたり ÷ 前の日の同じ時間帯の 1 時間あたり (夜は少なく夜の配信の時間は多いので、同じ時間帯どうしで比べます)。記録の無いルームは「—」(0 とはしません)。ルームの名前を押すと、上のチャートに出します" })}
   </div>`;
+}
+// ギフターの動き (記録しているルームだけ) と、終盤の跳ね (終わる前 3 時間の細かい推移から)
+function tradeGifters(x) {
+  const g = x.gifters, late = x.late, me = x.room;
+  let h = "";
+  if (late && late.jumps.length) {
+    h += `<h3>終盤の跳ね <small class="muted">${esc(me.name)} ・ 終わる前 3 時間の細かい記録 (最後の 1 分は 2 秒ごと) で、1 回の間に最後のポイントの 2% 以上増えた所</small></h3>`
+      + dataTable("ep-late", [
+        { label: "終わる何秒前", num: true, value: (j) => j.before_end, html: (j) => j.before_end >= 0 ? `<b>${num(j.before_end)}</b> 秒前` : `<span class="uid">終わった ${num(-j.before_end)} 秒後の記録</span>` },
+        { label: "増えた pt", num: true, value: (j) => j.gain, html: (j) => `<b>${num(j.gain)}</b>` },
+        { label: "最後の pt に対して", num: true, value: (j) => j.share, html: (j) => pctText(j.share) },
+        { label: "記録の間", num: true, value: (j) => j.seconds, html: (j) => `${num(j.seconds)} 秒` },
+      ], late.jumps, { sort: 1, limit: 8, csvName: `イベント_${x.event_id}_終盤の跳ね`,
+        note: `最後の 1 分に増えた分: ${num(late.last_minute)} pt。1 手 300 万 = 10 万 SG × 10 連 × 3 倍 (docs/戦術メモ.md)。記録の間が長い所は、何回かの投げがまとまって見えます` });
+  } else if (late) {
+    h += `<div class="hint">終盤の跳ね: 終わる前 3 時間の記録に、大きな跳ねはありません (最後の 1 分に増えた分 ${num(late.last_minute)} pt)。</div>`;
+  }
+  if (g && g.hours.length) {
+    const rows = g.hours.slice(-48).reverse();
+    h += `<h3>ギフターの動き <small class="muted">${esc(me.name)} は記録しているルームなので、ギフト 1 件ずつから。イベントの間に ${num(g.senders)} 人・${num(g.gifts)} 回</small></h3>`
+      + dataTable("ep-gifters", [
+        { label: "時刻", value: (r) => r.t0, html: (r) => esc(tm(r.t0, true)) },
+        { label: "送った人", num: true, value: (r) => r.senders, html: (r) => `<b>${num(r.senders)}</b>` },
+        { label: "ギフトの回数", num: true, value: (r) => r.gifts, html: (r) => num(r.gifts) },
+        { label: "pt (倍率未反映)", num: true, value: (r) => r.points, html: (r) => num(r.points) },
+        { label: "1 人がいちばん多く占めた割合", num: true, value: (r) => r.top_share, html: (r) => r.top_share == null ? "—" : `${pctText(r.top_share)}${r.top_share >= 0.5 ? ' <span class="tag warn">1 人が半分以上</span>' : ""}` },
+      ], rows, { sort: 0, limit: 24, csvName: `イベント_${x.event_id}_ギフターの動き`,
+        note: "新しい時刻が上 (直近 48 時間まで)。「1 人が半分以上」の時間は、ルームの伸びをほぼ 1 人で作っています。pt はギフトの一覧の値 × 個数で、イベントの倍率は掛けていません" });
+  }
+  return h;
 }
 // 凡例を押すと、その線を消したり出したりする (押した名前は trade.hidden に覚える)
 const toggleLegend = (series) => `<div class="chart-legend">${series.map((x) => `<button type="button" class="legend-btn${trade.hidden.has(x.name) ? " off" : ""}" data-trade-hide="${esc(x.name)}" aria-pressed="${!trade.hidden.has(x.name)}"><i style="background:${x.color}"></i>${esc(x.name)}</button>`).join("")}</div>`;
