@@ -699,6 +699,9 @@ td a.name-link, td a { word-break: break-word; }
       <div class="hint" id="r-backup"></div>
       <div class="hint" id="r-version"></div>
     </div>
+    <div class="section-title"><h3>週の数字</h3><span class="grow"></span><button type="button" class="btn small" id="w-copy">報告用の文を写す</button></div>
+    <p class="sub" style="margin:0">毎週の報告の前提になる数字です (読むだけ。30 分ごとに数え直します)。「報告用の文を写す」で、<code>docs/報告/データ_年-月-日.md</code> に貼る文が写せます。ギフターの名前・ID は入りません。</p>
+    <div id="w-numbers"><div class="hint">開くと数えます。</div></div>
     <div class="section-title"><h3>自己点検</h3></div>
     <p class="sub" style="margin:0">5 分ごとに、これまでに起きた困りごと (エラー・重い処理・メモリの不足・書き込み待ちのふくらみ・止まった収集・残ったファイル) が起きていないかを確かめ、サーバーを起動し直さず・集めたデータを消さずに直せるものは自分で直します。</p>
     <div id="r-health"><div class="hint">まだ点検していません (起動して 1 分後に始めます)。</div></div>
@@ -4687,8 +4690,34 @@ async function showSeries(id) {
 
 /* ------------------------------------------------------------ 収集 */
 let collectTimer = null;
+let weekly = null;
+async function loadWeekly() {
+  try {
+    weekly = await api("/api/research/weekly");
+  } catch (e) { $("#w-numbers").innerHTML = errorHtml(e); return; }
+  const d = weekly, gb = (b) => `${((b || 0) / 1e9).toFixed(2)}GB`;
+  const last = d.backup.last || {};
+  const tiles = [
+    d.disk ? tile("ディスクの空き", gb(d.disk.free), `全体 ${gb(d.disk.total)} ・ 使用 ${Math.round(d.disk.used / d.disk.total * 100)}%`, d.disk.free < 3e9 ? "warn" : "") : "",
+    tile("最後の写し", last.at ? tm(last.at, true).slice(0, 11) : "—", last.at ? (last.ok ? "作れた" : `作れなかった${last.reason ? ": " + esc(last.reason) : ""}`) : "記録なし", last.at && (!last.ok || Date.now() / 1000 - last.at > 2 * 86400) ? "warn" : ""),
+    tile(".gz にしまったファイル", `${num((d.packed.gifts || 0) + (d.packed.live_events || 0))} <small>個</small>`, `ギフト ${num(d.packed.gifts || 0)} ・ 来場など ${num(d.packed.live_events || 0)}`),
+    tile("動いている版", esc(d.version || "不明")),
+  ].join("");
+  $("#w-numbers").innerHTML = `<div class="tiles">${tiles}</div>
+    <div class="hint">記録の大きさ: ${Object.entries(d.sizes).sort((a, b) => b[1] - a[1]).map(([n, v]) => `${esc(n)} ${gb(v)}`).join("・") || "—"}</div>
+    <div class="hint">1 日の増え方 (最近 7 日): ${d.growth.map((g) => `${esc(g.name)} ${Math.round(g.per_day / 1e6)}MB`).join("・") || "1 日分たまるまでは出ません"}</div>
+    <div class="hint">直近 ${num(d.tries_days)} 日に終わったイベントの、貢献ランキングを読んだ結果: ${d.tries.map((x) => `${esc(x.status)} ${num(x.count)}`).join("・") || "—"}</div>
+    <div class="hint">${tm(d.at, true)} に数えた分</div>`;
+}
+$("#w-copy").addEventListener("click", async () => {
+  if (!weekly) await loadWeekly();
+  if (!weekly) return;
+  try { await navigator.clipboard.writeText(weekly.text); toast("報告用の文を写しました"); }
+  catch (e) { prompt("この文を写してください", weekly.text); }
+});
 async function showCollect() {
   loadLogs();
+  if (!weekly || Date.now() / 1000 - weekly.at > 1800) loadWeekly();
   loadAcc().then(renderAcc);
   clearTimeout(collectTimer);
   try {

@@ -595,3 +595,8 @@ def test_backtest_decisive_reads_one_person_and_rounds_by_key(traced):
         for u in users:
             backtest.decisive(s, u, 0, NOW + 3 * DAY)
     assert any("event_rounds b" in q for q, _ in seen) and full_scans(state_dir, seen) == []
+
+
+def test_weekly_numbers_use_indexes(traced):
+    """週の数字 (管理画面の「収集」) は、大きな表を全部読まない。"""
+    check(traced, lambda d: research.weekly_numbers(d))

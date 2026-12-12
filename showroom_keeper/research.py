@@ -2343,3 +2343,104 @@ JOB = ResearchJob()
 def research_keys(cfg: Any) -> list[str]:
     """情報を集めるルーム (応援しているルーム → 調べるルームの順)。"""
     return list(dict.fromkeys([*cfg.support_rooms, *cfg.research_rooms]))
+
+
+# ------------------------------------------------------------------ 週の数字 (管理画面の「収集」)
+WEEKLY_TTL = 1800  # 週の数字を使い回す秒数 (フォルダの大きさを数えるので、そのたびには数え直さない)
+WEEKLY_DAYS = 14  # 貢献ランキングを読んだ結果の内訳を見る日数
+_weekly_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+def _tree_size(path: Path) -> tuple[int, int]:
+    """フォルダ (またはファイル) のバイト数と、.gz にしまったファイルの数。"""
+    if path.is_file():
+        return path.stat().st_size, 0
+    total = packed = 0
+    for root, _, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.path.getsize(os.path.join(root, name))
+            except OSError:
+                continue
+            packed += name.endswith(".jsonl.gz")
+    return total, packed
+
+
+def weekly_numbers(state_dir: Path, now: float | None = None) -> dict[str, Any]:
+    """毎週の報告の前提になるサーバーの数字 (読むだけ)。`docs/報告/データ_YYYY-MM-DD.md` に写す文も返す。
+
+    サーバーに入れる AI がいないため、5 週以上サーバーの数字が報告に無かった (2026-12-07 の週の報告の提案 2)。
+    ディスクの空き・記録の大きさ・増え方・最後の写し・.gz にしまえた数・取得の結果の内訳・動いている版を出す。
+    ギフターの名前・ID は出さない。SHOWROOM には問い合わせない。SQL は索引で読むものだけ。
+    """
+    import shutil
+
+    from . import backup
+
+    state_dir = Path(state_dir)
+    now = time.time() if now is None else now
+    key = str(state_dir.resolve())
+    hit = _weekly_cache.get(key)
+    if hit and now - hit[0] < WEEKLY_TTL:
+        return hit[1]
+    try:
+        du = shutil.disk_usage(state_dir)
+        disk = {"total": du.total, "used": du.used, "free": du.free}
+    except OSError:
+        disk = None
+    sizes, packed = {}, {}
+    for name in backup.WATCHED:
+        p = state_dir / name
+        if p.exists():
+            sizes[name], packed[name] = _tree_size(p)
+    db = db_path(state_dir)
+    wal = db.with_name(db.name + "-wal")
+    if wal.exists():
+        sizes["research.db-wal"] = wal.stat().st_size
+    last = backup.last_backup(state_dir) or {}
+    copies = [{"name": p.name, "bytes": p.stat().st_size} for p in backup.copies(state_dir)]
+    growth = [{"name": n, "per_day": round(v)} for n, v in backup.growth(state_dir, now)[:12]]
+    try:
+        version = (Path(__file__).with_name("VERSION")).read_text(encoding="utf-8").strip()
+    except OSError:
+        version = None
+    tries: list[dict[str, Any]] = []
+    with Store(state_dir) as s:
+        # 直近 WEEKLY_DAYS 日に終わったイベント (終わる時刻の索引) × 参加ルーム (イベントの索引) の、最後に読んだ結果
+        for r in s.all("""SELECT COALESCE(r.try_status, '(記録なし)') AS st, COUNT(*) AS n FROM events e
+                          JOIN room_events r ON r.event_id=e.event_id WHERE e.end BETWEEN ? AND ? GROUP BY 1 ORDER BY 2 DESC""",
+                       (now - WEEKLY_DAYS * 86400, now)):
+            tries.append({"status": r["st"], "count": r["n"]})
+        search = s.meta("search_index") or {}
+    out = {"at": now, "version": version, "disk": disk, "sizes": sizes, "packed": packed, "growth": growth,
+           "backup": {"last": last, "copies": copies}, "tries": tries, "tries_days": WEEKLY_DAYS,
+           "search_done": sorted(search.get("done") or [])}
+    out["text"] = _weekly_text(out)
+    _weekly_cache[key] = (now, out)
+    return out
+
+
+def _weekly_text(d: dict[str, Any]) -> str:
+    """`docs/報告/データ_YYYY-MM-DD.md` に貼る文。"""
+    gb = lambda b: f"{(b or 0) / 1e9:.2f}GB"  # noqa: E731
+    when = datetime.fromtimestamp(d["at"], JST)
+    lines = [f"# サーバーの数字 {when:%Y-%m-%d}", "",
+             f"{when:%Y-%m-%d %H:%M} (日本時間) に、管理画面の「収集」の「週の数字」から写した。読むだけで数えた。ギフターの名前・ID は入っていない。", "",
+             f"- 動いている版: {d['version'] or '不明'}"]
+    if d["disk"]:
+        lines.append(f"- ディスク: 空き {gb(d['disk']['free'])} / 全体 {gb(d['disk']['total'])} (使用 {d['disk']['used'] / d['disk']['total'] * 100:.0f}%)")
+    lines.append("- 記録の大きさ: " + "・".join(f"{n} {gb(v)}" for n, v in sorted(d["sizes"].items(), key=lambda x: -x[1])))
+    lines.append("- .gz にしまったファイル: " + "・".join(f"{n} {v} 個" for n, v in d["packed"].items() if n in ("gifts", "live_events")))
+    if d["growth"]:
+        lines.append("- 1 日の増え方 (最近 7 日): " + "・".join(f"{g['name']} {g['per_day'] / 1e6:.0f}MB" for g in d["growth"]))
+    last = d["backup"]["last"]
+    if last:
+        at = datetime.fromtimestamp(last["at"], JST).strftime("%m-%d %H:%M") if last.get("at") else "?"
+        lines.append(f"- 最後の写し: {at} ・ {'作れた' if last.get('ok') else '作れなかった'}"
+                     f"{' ・ ' + str(last.get('reason')) if last.get('reason') else ''}")
+    lines.append("- 残っている写し: " + ("・".join(f"{c['name']} {gb(c['bytes'])}" for c in d["backup"]["copies"]) or "無し"))
+    lines.append(f"- 直近 {d['tries_days']} 日に終わったイベントの、貢献ランキングを読んだ結果: "
+                 + ("・".join(f"{t['status']} {t['count']}" for t in d["tries"]) or "無し"))
+    lines.append("- 検索の索引を入れ終わった所: " + ("・".join(d["search_done"]) or "無し"))
+    lines += ["", "Docker の作り直しのキャッシュの大きさは、コンテナの中からは測れない (サーバーで `sudo docker system df`)。"]
+    return "\n".join(lines) + "\n"

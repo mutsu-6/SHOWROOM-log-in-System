@@ -1738,3 +1738,21 @@ def test_period_ranking_by_year_and_month(tmp_path):
         research.period_ranking(tmp_path, month="2020-13")
     # 同じ問い合わせは使い回す (年は 1 年分を数えるので)
     assert research.period_ranking(tmp_path, year="2020") is year
+
+
+def test_weekly_numbers_for_the_report(tmp_path):
+    """週の数字: 記録の大きさ・.gz の数・取得の結果の内訳を数え、報告に貼る文を作る。30 分は使い回す。"""
+    now = time.time()
+    (tmp_path / "gifts").mkdir()
+    (tmp_path / "gifts" / "a.jsonl").write_text("x" * 100)
+    (tmp_path / "gifts" / "a.202610.jsonl.gz").write_bytes(b"y" * 10)
+    with Store(tmp_path) as s:
+        s.upsert_events([{"event_id": 1, "name": "e", "start": now - 5 * 86400, "end": now - 86400}])
+        s.set_event_rooms(1, [{"room_id": 1, "point": 10, "rank": 1}, {"room_id": 2, "point": 5, "rank": 2}], now)
+        s.conn.execute("UPDATE room_events SET try_status='ok' WHERE room_id=1")
+    research._weekly_cache.clear()
+    d = research.weekly_numbers(tmp_path, now)
+    assert d["sizes"]["gifts"] == 110 and d["packed"]["gifts"] == 1
+    assert {t["status"]: t["count"] for t in d["tries"]} == {"ok": 1, "(記録なし)": 1}
+    assert "サーバーの数字" in d["text"] and "ok 1" in d["text"]
+    assert research.weekly_numbers(tmp_path, now + 60) is d
