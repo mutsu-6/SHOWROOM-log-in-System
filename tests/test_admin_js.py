@@ -17,6 +17,8 @@ ADMIN = Path(__file__).resolve().parent.parent / "showroom_keeper" / "admin.html
 def test_admin_script_parses(tmp_path):
     scripts = re.findall(r"<script>(.*?)</script>", ADMIN.read_text(encoding="utf-8"), re.S)
     assert scripts
+    joined = "\n".join(scripts)
+    assert 'timeZone: "Asia/Tokyo"' in joined and "period: thisYear()" in joined
     for k, js in enumerate(scripts):
         f = tmp_path / f"admin{k}.js"
         f.write_text(js, encoding="utf-8")

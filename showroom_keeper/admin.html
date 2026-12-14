@@ -2742,7 +2742,8 @@ function openRecorded(kind, key, label) {
 }
 
 /* ------------------------------------------------------------ 分析 (ギフター・ルームの一覧で使う集計) */
-const research = { data: null, filter: "all", signup: "all", recDays: "0", q: "", period: "", periodData: null, selected: null, watch: [], loading: null };
+const thisYear = () => new Intl.DateTimeFormat("en", { timeZone: "Asia/Tokyo", year: "numeric" }).format(new Date());
+const research = { data: null, filter: "all", signup: "all", recDays: "0", q: "", period: thisYear(), periodPicked: false, periodData: null, selected: null, watch: [], loading: null };
 const hourText = (hs) => hs && hs.length ? hs.map((h) => `${h}時`).join("・") : "";
 // 分析で見るルーム (前の「応援しているルーム」を、設定ではなく画面でその場で選ぶ。2026-10-20)。この画面を開いた機材に覚えておく
 const view = { key: "", label: "", chosen: false };
@@ -2817,6 +2818,14 @@ async function showGifters(sub) {
       loadPeriod(research.period)]);
   } catch (e) { box.innerHTML = errorHtml(e); return; }
   if (page.name !== "gifters" || page.arg === "heat" || page.arg === "power") return;
+  // 開いた時は今年（日本時間）。その年の点数がない時だけ、すべての期間に戻す。押したあとは、その選択のまま
+  if (!research.periodPicked) {
+    const years = ((per && per.years) || []).map(String);
+    if (!years.includes(periodYear(research.period))) {
+      research.period = "";
+      if (per && per.period) { per = await loadPeriod(""); }
+    }
+  }
   research.periodData = per;
   if (noResearch(d) && !(rec && rec.rows.length)) { box.innerHTML = NO_RESEARCH; return; }
   const w = research.watch || [];
@@ -2957,11 +2966,13 @@ $("#gf-body").addEventListener("click", (ev) => {
   const y = ev.target.closest("[data-ry]");
   if (y) {
     const next = y.dataset.ry === "all" ? "" : y.dataset.ry;
+    research.periodPicked = true;
     if (next !== research.period) { research.period = next; delete DT.gifters; showGifters("list"); }
     return;
   }
   const m = ev.target.closest("[data-rm]");
   if (m) {
+    research.periodPicked = true;
     if (m.dataset.rm !== research.period) { research.period = m.dataset.rm; delete DT.gifters; showGifters("list"); }
     return;
   }
