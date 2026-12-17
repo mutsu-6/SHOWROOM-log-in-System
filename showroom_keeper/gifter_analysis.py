@@ -241,10 +241,14 @@ def power(s: Store, uid: int, month: str, now: float) -> dict[str, Any] | None:
                 (int(uid), _add(month, -2).replace("-", ""))) is not None
     if recent is None:
         state = "不明"
-    elif before is not None and (before and recent >= RISING * before or (not before and recent)):  # 前が分からなければ上り調子と言わない
+    elif before and recent >= RISING * before:
         state = "上り調子"
     elif peak3 and recent <= LOW * peak3:
         state = "温存中" if fan else "枯れている"
+    elif before is not None and not before and recent:  # 直近で出始めた (前が分からなければ、上り調子と言わない)
+        # 「いちばん多かった頃より十分少ない」を先に見る。前が 0 で直近に少し出た人を先に上り調子にすると、
+        # その人たちの次の月は当たりにくかった (Cursor の採点 2026-12-17: 330 行・当たり約 9%。上り調子 38.7% → 37.4%)
+        state = "上り調子"
     else:
         state = "安定"
     spent = totals.get(cur, 0)

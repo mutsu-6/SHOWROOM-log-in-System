@@ -302,3 +302,14 @@ def test_power_settle_matches_gifter_status():
     from showroom_keeper import gifter_status
 
     assert ga.SETTLE == gifter_status.SETTLE
+
+
+def test_power_low_after_a_big_past_is_not_rising(tmp_path):
+    """前の 3 か月が 0 で直近に少し出ても、いちばん多かった頃より十分少なければ、上り調子ではなく温存中・枯れている
+    (この順は採点で決めた。Cursor の採点 2026-12-17)。"""
+    with Store(tmp_path) as s:
+        s.set_meta("user_month_upto", True)
+        for i, (m, p) in enumerate([("2026-01", 5000), ("2026-02", 6000), ("2026-03", 5000), ("2026-09", 100)]):
+            _event(s, i + 1, m, {10: {1: p, **{100 + k: 10 for k in range(20)}}})
+        p = ga.gifter_states(s, 1, NOW)["power"]
+    assert p["before"] == 0 and p["recent"] == 100 and p["state"] == "枯れている"
