@@ -77,6 +77,31 @@ def test_page_and_overview(admin):
     assert data["settings"] == {"rooms": ["a", "b"], "record_rooms": [], "events": [], "enter_rooms": [], "no_visit_rooms": [], "support_rooms": [], "research_rooms": []}
 
 
+def test_page_is_gzipped_only_when_the_browser_accepts_it(admin):
+    import gzip
+
+    from showroom_keeper import web
+
+    _, base = admin
+    raw = web.PAGE.read_bytes()
+    req = urllib.request.Request(base + "/", headers={"Accept-Encoding": "gzip, deflate"})
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        assert resp.headers["Content-Encoding"] == "gzip" and "Accept-Encoding" in resp.headers["Vary"]
+        body = resp.read()
+    assert gzip.decompress(body) == raw and len(body) < len(raw) // 2  # 中身は同じで、送る量は半分より少ない
+    for header in (None, "identity", "gzip;q=0"):  # 受け取れない時は、そのまま送る
+        req = urllib.request.Request(base + "/", headers={"Accept-Encoding": header} if header else {})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            assert resp.headers.get("Content-Encoding") is None and resp.read() == raw
+
+
+def test_accepts_gzip():
+    from showroom_keeper.web import accepts_gzip
+
+    assert accepts_gzip("gzip, deflate, br") and accepts_gzip("br;q=1.0, gzip;q=0.8") and accepts_gzip("*")
+    assert not accepts_gzip(None) and not accepts_gzip("") and not accepts_gzip("deflate, br") and not accepts_gzip("gzip;q=0")
+
+
 def test_rejects_other_hosts_and_cross_site_posts(admin):
     keeper, base = admin
     # DNS リバインディング: 他のドメイン名で localhost に届いた要求は断る

@@ -271,3 +271,34 @@ def test_power_cap_budget_state_and_forecast(tmp_path):
     assert p[4]["state"] == "枯れている"
     assert ga.gifter_states(s := Store(tmp_path), 999, NOW)["power"] is None
     s.close()
+
+
+def test_power_leaves_out_running_events_and_months_not_collected(tmp_path):
+    """出せる量は、ギフターのステータスと同じ決まり: 開催中の途中の値は上限に入れず、集め終わっていない月は予算・状態に入れない。"""
+    with Store(tmp_path) as s:
+        s.set_meta("user_month_upto", True)
+        months = ["2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09"]
+        for i, m in enumerate(months):
+            # 7・8・9 月は、集めている途中で少なく見えている (本当は 1,000 ずつ送っている)
+            _event(s, i + 1, m, {10: {1: 100 if m in ("2026-07", "2026-08", "2026-09") else 1000, **{100 + k: 10 for k in range(20)}}})
+        # 開催中のイベントの途中の値 (終わると 1,000 より大きくなるかもしれないが、今は比べない)
+        s.upsert_events([{"event_id": 50, "name": "開催中", "start": NOW - 3 * 86400, "end": NOW + 2 * 86400}])
+        s.set_event_rooms(50, [{"room_id": 10, "point": 1, "rank": 1}], NOW)
+        s.set_contributions(50, 10, [{"user_id": 1, "point": 5000}], NOW, final=False)
+        s.conn.execute("INSERT INTO active_fans(room_id, ym, user_id, level) VALUES (10, '202609', 1, 20)")
+        before = ga.gifter_states(s, 1, NOW)["power"]
+        s.set_meta("coverage_cache", {"result": {"months": [{"month": m, "ratio": 0.5} for m in ("2026-07", "2026-08", "2026-09")]}})
+        after = ga.gifter_states(s, 1, NOW)["power"]
+    assert before["cap"] == 1000 and before["events"] == 6  # 開催中の 5,000 は上限に入らない
+    assert before["state"] == "温存中" and before["unknown_months"] == 0  # 集め終わっていると思えば、減って見える
+    assert before["budget"] == 550  # 少なく見える 100 の月が入り、予算が下がる
+    assert after["state"] == "不明" and after["unknown_months"] == 3 and after["recent"] is None
+    assert after["budget"] == 1000  # 少なく見える月は予算に入れない
+    assert after["spent"] == 5000 and after["left"] == 0  # 今月ここまで (開催中の分も入れる。ステータスの残弾と同じ)
+    assert after["last_tier"] is None  # 集め終わっていない先月のクラスは出さない
+
+
+def test_power_settle_matches_gifter_status():
+    from showroom_keeper import gifter_status
+
+    assert ga.SETTLE == gifter_status.SETTLE

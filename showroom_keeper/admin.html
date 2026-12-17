@@ -2344,17 +2344,21 @@ function gifterStates(st) {
   if (pw) {
     const POWER_NOTE = { "上り調子": "直近 3 か月が、その前の 3 か月の 1.5 倍以上", "安定": "大きく増えても減ってもいない",
       "温存中": "直近 3 か月が、いちばん多かった 3 か月の 3 割以下なのに、アクティブファンには残っている (送ってはいないが、関心は残っている。お金があるかは分からない)。前の名前: 温存中",
-      "枯れている": "直近 3 か月が、いちばん多かった 3 か月の 3 割以下で、アクティブファンからも消えた。前の名前: 枯れている" };
+      "枯れている": "直近 3 か月が、いちばん多かった 3 か月の 3 割以下で、アクティブファンからも消えた。前の名前: 枯れている",
+      "不明": "直近 3 か月が、どれも貢献ランキングを集め終わっていない (少なく見えるので、決めない)" };
+    const ptOrUnknown = (v) => v == null ? "分からない" : `${shortNum(v)} pt`;
+    const unknownNote = pw.unknown_months ? ` ・ 集め終わっていない ${num(pw.unknown_months)} か月は入れない` : "";
     const yen = (pt) => `約 ${shortNum(Math.round(pt * pw.yen_per_pt))} 円`;
     h += `<h3>出せる量 <small class="muted">次の勝負でいくら出せるか。直近 12 か月の貢献ランキングから (上位 100 人までなので「少なくとも」の量)</small></h3>
       <div class="tiles">
-        ${tile("1 イベントの上限", `${shortNum(pw.cap)} <small>pt</small>`, `${yen(pw.cap)}${pw.cap2 ? ` ・ 2 番目 ${shortNum(pw.cap2)} pt` : ""} ・ ${num(pw.events)} 回出た`)}
-        ${tile("月の予算", `${shortNum(pw.budget)} <small>pt</small>`, `送った ${num(pw.active_months)} か月の中ほど ・ ${yen(pw.budget)}`)}
-        ${tile("最近の様子", `<b title="${esc(POWER_NOTE[pw.state])}">${esc(markName(pw.state))}</b>`, `直近 3 か月 ${shortNum(pw.recent)} pt ・ その前 ${shortNum(pw.before)} pt`, pw.state === "温存中" ? "warn" : "")}
+        ${tile("1 イベントの上限", `${shortNum(pw.cap)} <small>pt</small>`, `${yen(pw.cap)}${pw.cap2 ? ` ・ 2 番目 ${shortNum(pw.cap2)} pt` : ""} ・ 終わった回 ${num(pw.events)} 回`)}
+        ${tile("月の予算", `${shortNum(pw.budget)} <small>pt</small>`, `送った ${num(pw.active_months)} か月の中ほど ・ ${yen(pw.budget)}${unknownNote}`)}
+        ${tile("最近の様子", `<b title="${esc(POWER_NOTE[pw.state])}">${esc(markName(pw.state))}</b>`, `直近 3 か月 ${ptOrUnknown(pw.recent)} ・ その前 ${ptOrUnknown(pw.before)}`, pw.state === "温存中" ? "warn" : "")}
         ${tile(`${ym(pw.month)} ここまで`, `${shortNum(pw.spent)} <small>pt</small>`, `${pw.now_tier ? `今月のクラス <b>${esc(pw.now_tier)}</b> ・ ` : ""}残り (予算から) ${shortNum(pw.left)} pt`)}
         ${tile("今月の予想", `${shortNum(pw.forecast)} <small>pt</small>`, `${pw.forecast_tier ? `<b>${esc(pw.forecast_tier)}</b> の見込み ・ ` : ""}先月 ${pw.last_tier ? esc(pw.last_tier) : "—"} ・ 大きな勝負なら ${shortNum(pw.upper)} pt まで`)}
       </div>
-      <div class="hint">pt はどれも貢献ランキングの pt (SHOWROOM のイベント pt の取得値。倍率はイベントの決まりのとおりで、ここでもう一度掛けることはしない)。円は、大きな有料ギフトの 1 SG = 3 pt (2.5 倍 × 1.2 倍) で割った参考の目安で、使ったお金そのものではありません (無料の星が多い人・倍率の付かないイベントでは合いません)。今月の分は終わったイベントだけで、開催中のイベントは入っていません。
+      <div class="hint">pt はどれも貢献ランキングの pt (SHOWROOM のイベント pt の取得値。倍率はイベントの決まりのとおりで、ここでもう一度掛けることはしない)。円は、大きな有料ギフトの 1 SG = 3 pt (2.5 倍 × 1.2 倍) で割った参考の目安で、使ったお金そのものではありません (無料の星が多い人・倍率の付かないイベントでは合いません)。1 イベントの上限は、終わった回 (終わって 2 日たち、終わったあとの貢献ランキングを取り終えた回) だけでくらべます。今月ここまでには、開催中のイベントの途中の分も入ります。
+        貢献ランキングを集め終わっていない月は、その月だけ少なく見えるので、月の予算・最近の様子・今月の予想に入れません (ギフターのステータスと同じ決まり)。
         アプリの累計のクラスとちがい、直近の量だけを見ます。線はどれも仮の値です</div>${accTag("power_forecast", "power_upper")}`;
   }
   const en = st.engage;

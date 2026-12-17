@@ -37,7 +37,7 @@ from statistics import median
 from typing import Any, Iterator
 
 from . import memory, psyche
-from .gifter_analysis import _add, last_month, month_cuts, unknown_months
+from .gifter_analysis import _add, _part, last_month, month_cuts, unknown_months
 from .status import JST
 
 log = logging.getLogger(__name__)
@@ -361,12 +361,6 @@ def _unknown(s: Any, cache: dict[Any, Any] | None) -> set[str]:
     return out
 
 
-def _part(xs: list[float | None]) -> float | None:
-    """分かる月の平均 × 月数 (分かる月が無ければ None)。"""
-    k = [x for x in xs if x is not None]
-    return sum(k) / len(k) * len(xs) if k else None
-
-
 def room_edge(s: Any, rid: int, since: float, cache: dict[int, int] | None = None) -> int:
     """ルームの決め手の量 = このルームが上の方で終えたイベントで、隣の順位と分かれた差の中ほど。
     上の方に入った回が少ないルームは、イベントのポイントの中ほどの 1 割。"""
@@ -396,10 +390,15 @@ COLS = "user_id, version, at, overall, firepower, budget, left_pt, state, top_ro
 def save(s: Any, st: dict[str, Any]) -> None:
     """作り直しの途中の表に書く (ページに出るのは、回し終えて入れ替えてから)。"""
     with s.tx() as c:
-        c.execute("""INSERT OR REPLACE INTO gifter_status_next(user_id, version, at, overall, firepower, budget, left_pt, state, top_room,
-                                                          top_share, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                  (st["user_id"], VERSION, st["at"], st["overall"], st["fire"], st["hp"], st["mp"], st["state"], st["_top_room"],
-                   st["_top_share"], json.dumps({k: v for k, v in st.items() if not k.startswith("_")}, ensure_ascii=False)))
+        insert(c, "gifter_status_next", st)
+
+
+def insert(c: Any, table: str, st: dict[str, Any]) -> None:
+    """作ったステータス 1 人分を、表に書く。予測の採点 (backtest.py・backtest_why.py) も同じ形で書くよう、ここ 1 か所にまとめる
+    (前は採点が同じ SQL を写して持っていて、列を変えた時に採点だけ古い形のまま動くおそれがあった。2026-12-17)。"""
+    c.execute(f"INSERT OR REPLACE INTO {table}({COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              (st["user_id"], VERSION, st["at"], st["overall"], st["fire"], st["hp"], st["mp"], st["state"], st["_top_room"],
+               st["_top_share"], json.dumps({k: v for k, v in st.items() if not k.startswith("_")}, ensure_ascii=False)))
 
 
 # ------------------------------------------------------------------ 1 日 1 回の回し方

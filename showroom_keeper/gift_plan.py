@@ -132,9 +132,10 @@ def gift_catalog(room_id: int, get: Callable[[str], Any] = _public_get) -> list[
 
 
 def settings(cfg: Any) -> dict[str, Any]:
-    return {"send": bool(getattr(cfg, "gift_send", False)), "paid_max": int(getattr(cfg, "gift_paid_max", 0) or 0),
-            "paid_daily_max": int(getattr(cfg, "gift_paid_daily_max", 0) or 0),
-            "late_limit": float(getattr(cfg, "gift_late_limit", 2.0) or 0)}
+    # 設定 (Config) には必ずある項目なので、直接読む (2026-12-17)。前は無い時の予備の値を持っていたが、本当の既定とちがい
+    # (有料の上限の予備 0・既定 1,000,000)、項目の名前を変えた時に止まらずに黙って動きが変わるため
+    return {"send": bool(cfg.gift_send), "paid_max": int(cfg.gift_paid_max), "paid_daily_max": int(cfg.gift_paid_daily_max),
+            "late_limit": float(cfg.gift_late_limit)}
 
 
 def overview(state_dir: Path, cfg: Any, now: float | None = None) -> dict[str, Any]:

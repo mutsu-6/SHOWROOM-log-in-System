@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import base64
+import gzip
 import hmac
 import json
 import logging
@@ -33,6 +34,30 @@ from .status import LOGIN_KEY, fetch, read_live_stats
 log = logging.getLogger("web")
 
 PAGE = Path(__file__).with_name("admin.html")
+_page_cache: dict[str, Any] = {"key": None, "raw": b"", "gz": b""}
+_page_lock = threading.Lock()
+
+
+def page_bytes() -> tuple[bytes, bytes]:
+    """管理画面のファイルと、それを gzip で縮めたもの (487KB → 約 140KB。2026-12-17)。
+    開くたびに縮めると CPU を使うので、ファイルが変わった時だけ縮め直す (ふだんは覚えておいたものを返すだけ)。"""
+    st = PAGE.stat()
+    key = (st.st_mtime_ns, st.st_size)
+    with _page_lock:
+        if _page_cache["key"] != key:
+            raw = PAGE.read_bytes()
+            _page_cache.update(key=key, raw=raw, gz=gzip.compress(raw, 6, mtime=0))
+        return _page_cache["raw"], _page_cache["gz"]
+
+
+def accepts_gzip(header: str | None) -> bool:
+    """Accept-Encoding に gzip があり、q=0 で断っていないか。"""
+    for part in (header or "").lower().split(","):
+        name, _, params = part.strip().partition(";")
+        if name.strip() in ("gzip", "*"):
+            q = params.strip()
+            return not (q.startswith("q=") and q[2:].strip() in ("0", "0.0", "0.00", "0.000"))
+    return False
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 # 変えると視聴とギフト記録をやり直す設定 (応援ルーム・調べるルームは情報収集だけに使うので含めない)
 WATCH_KEYS = ("rooms", "record_rooms", "events", "enter_rooms", "no_visit_rooms")
@@ -396,9 +421,14 @@ class AdminHandler(BaseHTTPRequestHandler):
         q = {k: v[-1] for k, v in parse_qs(url.query).items()}
         try:
             if url.path in ("/", "/index.html"):
-                self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8",
-                           {"Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; "
-                            "script-src 'self' 'unsafe-inline'; img-src 'self' data: https://static.showroom-live.com; connect-src 'self'"})
+                raw, gz = page_bytes()
+                headers = {"Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                           "script-src 'self' 'unsafe-inline'; img-src 'self' data: https://static.showroom-live.com; connect-src 'self'",
+                           "Vary": "Accept-Encoding"}
+                if accepts_gzip(self.headers.get("Accept-Encoding")):  # スマホで外から開く時に、送る量を約 3.5 分の 1 にする
+                    self._send(200, gz, "text/html; charset=utf-8", {**headers, "Content-Encoding": "gzip"})
+                else:
+                    self._send(200, raw, "text/html; charset=utf-8", headers)
             elif url.path == "/api/overview":
                 self._json(build_overview(self.keeper, self.cache))
             elif url.path == "/api/health":

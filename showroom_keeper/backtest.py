@@ -391,10 +391,7 @@ def score_at(state_dir: Path, at: float, sample: int | None = None, seed: int = 
             if st is None:
                 continue
             with past.tx() as c:
-                c.execute("INSERT OR REPLACE INTO temp.gifter_status(user_id, version, at, overall, firepower, budget, left_pt, state, top_room, "
-                          "top_share, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                          (uid, gifter_status.VERSION, at, st["overall"], st["fire"], st["hp"], st["mp"], st["state"], st["_top_room"],
-                           st["_top_share"], json.dumps({k: v for k, v in st.items() if not k.startswith("_")}, ensure_ascii=False)))
+                gifter_status.insert(c, "temp.gifter_status", st)
             fut = _future(full, uid, at, end3)
             near = [r for r in fut if r["end"] <= at + NEAR]
             near_max = max((r["point"] for r in near), default=0)

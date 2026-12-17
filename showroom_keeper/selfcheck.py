@@ -546,10 +546,10 @@ class Checker:
 
         cfg = self.keeper.cfg
         self.restarts = [t for t in self.restarts if t > now - 86400]
-        if getattr(cfg, "research_all", False):
+        if cfg.research_all:  # 設定には必ずある項目 (前の予備の値 False は、Archive の既定 True とちがっていた。2026-12-17)
             self._worker("sweep", "全ルームの収集", sweep.SWEEPER, now, found,
                          lambda: sweep.start(self.state_dir, scan=cfg.research_scan, ranking_share=cfg.research_ranking_share))
-            if getattr(cfg, "research_archive", False):
+            if cfg.research_archive:
                 self._worker("archive", "Internet Archive からの取り戻し", archive.WORKER, now, found,
                              lambda: archive.start(self.state_dir, cfg.research_archive_gap))
         holder = memory.heavy_holder()
