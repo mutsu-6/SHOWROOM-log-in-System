@@ -247,10 +247,11 @@ def build_alerts(state_dir: Path, login: dict[str, Any], now: float) -> list[str
         out.append(f"SHOWROOM への問い合わせが、24 時間に {len(pauses)} 回止められました。"
                    "SHOWROOM の仕組みが変わったか、問い合わせを断られているかもしれません")
     last = backup.last_backup(state_dir)
-    if last and not last.get("ok"):
-        out.append(f"research.db のバックアップに失敗しました: {last.get('reason') or '理由不明'}")
-    elif last and now - float(last.get("at") or 0) > 2 * 86400:
-        out.append("research.db のバックアップが 2 日以上作られていません")
+    if last and not last.get("skipped"):  # 残す数 0 で作らないと決めた日は、失敗ではない
+        if not last.get("ok"):
+            out.append(f"research.db のバックアップに失敗しました: {last.get('reason') or '理由不明'}")
+        elif now - float(last.get("at") or 0) > 2 * 86400:
+            out.append("research.db のバックアップが 2 日以上作られていません")
     sent = backup.last_upload(state_dir)
     if sent and not sent.get("ok"):
         out.append(f"バックアップをサーバーの外 (gs://{sent.get('bucket')}) に送れませんでした: {sent.get('reason') or '理由不明'}")
