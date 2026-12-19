@@ -1,7 +1,8 @@
 """記録しているルームのコメントの「数」だけを、配信ごとに残す (コメントとギフトの釣り合いを見るため)。
 
-リアルタイム通信のコメント (t=1) を数え、<state_dir>/comment_counts/<ルーム>.json.xz に配信ごとの
+リアルタイム通信のコメント (t=1) を数え、<state_dir>/comment_counts/<ルーム>.json に配信ごとの
 コメント数・数字だけのコメント (カウント) の数・コメントした人数と、人ごとのコメントの数 (by_user。2026-10-19 から) を書く。
+視聴の処理を止めないよう、書くのは .json だけにする。あとから裏で .json.xz にし、読む時は xz があればそれを読む。
 コメントの本文はファイルに残さない。人ごとの数は、ギフターの「関わり方」(課金だけ型・声の土台型など) を見るため。
 """
 
@@ -128,36 +129,50 @@ class CommentCounter:
             lives = sorted((x for x in saved.values() if (x.get("last") or now) >= now - KEEP_DAYS * 86400),
                            key=lambda x: x.get("first") or 0)[-KEEP_LIVES:]
             raw = json.dumps({"lives": lives}, ensure_ascii=False).encode("utf-8")
-            packed = lzma.compress(raw, format=lzma.FORMAT_XZ, preset=6)
-            path = _xz_path(self.state_dir, room) if len(packed) < len(raw) else _path(self.state_dir, room)
+            # 視聴の処理の中で xz にすると、大きいルームで数十秒止まる (2026-12-19)。書くのは速い .json だけにして、
+            # xz にするのは裏の pack_saved に任せる。前の .xz は消す (残すと load が古い方を読む)
+            path = _path(self.state_dir, room)
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_name(path.name + ".tmp")
             with FILE_LOCK:
-                tmp.write_bytes(packed if path.name.endswith(".xz") else raw)
+                tmp.write_bytes(raw)
                 os.replace(tmp, path)
-                other = _path(self.state_dir, room) if path.name.endswith(".xz") else _xz_path(self.state_dir, room)
-                other.unlink(missing_ok=True)
+                _xz_path(self.state_dir, room).unlink(missing_ok=True)
 
 
-def pack_saved(state_dir: Path) -> int:
-    """前の .json を xz にして、元の .json を消す。書いた数。"""
+PACK_RATE = 2e6  # pack_saved が 1 秒に読むバイト数の上限 (視聴と CPU を取り合わないように)
+
+
+def pack_saved(state_dir: Path, holding: Any = None) -> int:
+    """前の .json を xz にして、元の .json を消す。書いた数。視聴を先にする時は、そこでやめる。"""
     folder = count_dir(state_dir)
     if not folder.is_dir():
         return 0
     done = 0
+    started, read = time.monotonic(), 0
     for path in sorted(folder.glob("*.json")):
+        if holding and holding():
+            break
         room = path.name[:-5]
         dest = _xz_path(state_dir, room)
         with FILE_LOCK:
             if not path.exists():
                 continue
             if dest.exists():
-                path.unlink(missing_ok=True)
-                continue
+                # 書く側は .json を書いたあと .xz を消す。両方ある時は .json の方が新しい
+                dest.unlink(missing_ok=True)
             raw = path.read_bytes()
-            packed = lzma.compress(raw, format=lzma.FORMAT_XZ, preset=6)
-            if len(packed) >= len(raw):
-                continue  # 小さいファイルは、xz の見出しの方が大きくなる
+            stamp = path.stat().st_mtime_ns
+        packed = lzma.compress(raw, format=lzma.FORMAT_XZ, preset=6)
+        read += len(raw)
+        wait = read / PACK_RATE - (time.monotonic() - started)
+        if wait > 0:
+            time.sleep(wait)
+        if len(packed) >= len(raw):
+            continue  # 小さいファイルは、xz の見出しの方が大きくなる
+        with FILE_LOCK:
+            if not path.exists() or path.stat().st_mtime_ns != stamp:
+                continue  # しまっているあいだに、新しい数が書かれた
             tmp = dest.with_name(dest.name + ".tmp")
             tmp.write_bytes(packed)
             os.replace(tmp, dest)

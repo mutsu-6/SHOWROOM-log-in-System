@@ -268,3 +268,14 @@ def test_comment_counts_read_plain_json_and_pack_it(tmp_path):
     assert not (folder / "aaa.json").exists()
     assert (folder / "aaa.json.xz").exists()
     assert comment_counts.load(tmp_path, "aaa")[0]["comments"] == 4
+    # 視聴の処理は速い .json だけを書く。前の .xz が残ると、新しい数を読めない
+    (folder / "bbb.json").write_text(json.dumps({"lives": lives}), encoding="utf-8")
+    assert comment_counts.pack_saved(tmp_path) == 1
+    assert (folder / "bbb.json.xz").exists() and not (folder / "bbb.json").exists()
+    c = comment_counts.CommentCounter(tmp_path, clock=lambda: NOV)
+    c.feed("bbb", 99, {"t": 1, "u": 1, "cm": "a"})
+    c.flush("bbb")
+    assert (folder / "bbb.json").exists() and not (folder / "bbb.json.xz").exists()
+    assert {x["live_id"]: x["comments"] for x in comment_counts.load(tmp_path, "bbb")}[99] == 1
+    assert comment_counts.pack_saved(tmp_path, holding=lambda: True) == 0
+    assert (folder / "bbb.json").exists()
