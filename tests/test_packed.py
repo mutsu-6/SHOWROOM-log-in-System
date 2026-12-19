@@ -3,6 +3,8 @@
 import gzip
 import json
 import lzma
+import os
+import time
 from datetime import datetime
 
 import pytest
@@ -263,6 +265,8 @@ def test_comment_counts_read_plain_json_and_pack_it(tmp_path):
     lives = [{"live_id": i, "comments": 4, "numeric": 1, "users": 2, "partial": False,
               "last": int(NOV), "by_user": {str(u): 3 for u in range(40)}} for i in range(30)]
     (folder / "aaa.json").write_text(json.dumps({"lives": lives}), encoding="utf-8")
+    old = time.time() - 3 * 86400
+    os.utime(folder / "aaa.json", (old, old))
     assert comment_counts.load(tmp_path, "aaa")[0]["comments"] == 4
     assert comment_counts.pack_saved(tmp_path) == 1
     assert not (folder / "aaa.json").exists()
@@ -270,6 +274,7 @@ def test_comment_counts_read_plain_json_and_pack_it(tmp_path):
     assert comment_counts.load(tmp_path, "aaa")[0]["comments"] == 4
     # 視聴の処理は速い .json だけを書く。前の .xz が残ると、新しい数を読めない
     (folder / "bbb.json").write_text(json.dumps({"lives": lives}), encoding="utf-8")
+    os.utime(folder / "bbb.json", (old, old))
     assert comment_counts.pack_saved(tmp_path) == 1
     assert (folder / "bbb.json.xz").exists() and not (folder / "bbb.json").exists()
     c = comment_counts.CommentCounter(tmp_path, clock=lambda: NOV)
@@ -277,5 +282,7 @@ def test_comment_counts_read_plain_json_and_pack_it(tmp_path):
     c.flush("bbb")
     assert (folder / "bbb.json").exists() and not (folder / "bbb.json.xz").exists()
     assert {x["live_id"]: x["comments"] for x in comment_counts.load(tmp_path, "bbb")}[99] == 1
+    assert comment_counts.pack_saved(tmp_path) == 0  # 書いたばかりの .json は、まだ xz にしない
+    assert (folder / "bbb.json").exists()
     assert comment_counts.pack_saved(tmp_path, holding=lambda: True) == 0
     assert (folder / "bbb.json").exists()

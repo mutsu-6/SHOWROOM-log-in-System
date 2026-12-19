@@ -61,6 +61,7 @@ class CommentCounter:
         self._users: dict[tuple[str, Any], set[Any]] = {}
         self._flushed: dict[str, float] = {}
         self._dirty: set[str] = set()
+        self._saved: dict[str, list[dict[str, Any]]] = {}  # 一度読んだ数。毎回 xz をほどかない
 
     def start(self, room: str, live_id: Any) -> None:
         """配信につながった時に呼ぶ。同じ配信に 2 回目につながった (途中が切れていた) 時は「一部だけ」の印を付ける。"""
@@ -73,7 +74,7 @@ class CommentCounter:
                 self._open(room, live_id)
 
     def _open(self, room: str, live_id: Any) -> dict[str, Any]:
-        saved = next((x for x in load(self.state_dir, room) if x.get("live_id") == live_id), None)
+        saved = next((x for x in self._saved_lives(room) if x.get("live_id") == live_id), None)
         # 前に数えた続き (keeper を起動し直した時など): 人数は数え直せないので「一部だけ」にする
         live = dict(saved, partial=True) if saved else {
             "live_id": live_id, "first": None, "last": None, "comments": 0, "numeric": 0, "users": 0, "partial": False}
@@ -109,6 +110,12 @@ class CommentCounter:
         if now - self._flushed.get(room, 0) >= FLUSH_EVERY:
             self.flush(room)
 
+    def _saved_lives(self, room: str) -> list[dict[str, Any]]:
+        """このルームの、前に書いた数。同じ起動のあいだは、ファイルを読み直さない。"""
+        if room not in self._saved:
+            self._saved[room] = load(self.state_dir, room)
+        return self._saved[room]
+
     def flush_due(self, room: str) -> None:
         """まだ書いていない数があり、前に書いてから FLUSH_EVERY 秒たっていれば書く (配信の最後の 1 分も残すため)。"""
         if room in self._dirty and self._clock() - self._flushed.get(room, 0) >= FLUSH_EVERY:
@@ -124,10 +131,11 @@ class CommentCounter:
             for k in [k for k, v in self._lives.items() if k[0] == room and now - (v["last"] or now) > FORGET_AFTER]:
                 self._lives.pop(k, None)
                 self._users.pop(k, None)
-            saved = {x.get("live_id"): x for x in load(self.state_dir, room)}
+            saved = {x.get("live_id"): x for x in self._saved_lives(room)}
             saved.update(current)
             lives = sorted((x for x in saved.values() if (x.get("last") or now) >= now - KEEP_DAYS * 86400),
                            key=lambda x: x.get("first") or 0)[-KEEP_LIVES:]
+            self._saved[room] = lives
             raw = json.dumps({"lives": lives}, ensure_ascii=False).encode("utf-8")
             # 視聴の処理の中で xz にすると、大きいルームで数十秒止まる (2026-12-19)。書くのは速い .json だけにして、
             # xz にするのは裏の pack_saved に任せる。前の .xz は消す (残すと load が古い方を読む)
@@ -141,6 +149,7 @@ class CommentCounter:
 
 
 PACK_RATE = 2e6  # pack_saved が 1 秒に読むバイト数の上限 (視聴と CPU を取り合わないように)
+PACK_AFTER = 2 * 86400  # これより新しい .json は、視聴がまた書くので xz にしない (秒)
 
 
 def pack_saved(state_dir: Path, holding: Any = None) -> int:
@@ -158,6 +167,8 @@ def pack_saved(state_dir: Path, holding: Any = None) -> int:
         with FILE_LOCK:
             if not path.exists():
                 continue
+            if time.time() - path.stat().st_mtime < PACK_AFTER:
+                continue  # 視聴が書いている途中のファイル
             if dest.exists():
                 # 書く側は .json を書いたあと .xz を消す。両方ある時は .json の方が新しい
                 dest.unlink(missing_ok=True)
