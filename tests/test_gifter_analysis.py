@@ -208,7 +208,11 @@ def test_comment_counts_keep_per_user_numbers(tmp_path):
     c.flush("room")
     live = comment_counts.load(tmp_path, "room")[0]
     assert live["by_user"] == {"1": 2, "2": 1} and live["comments"] == 4 and live["users"] == 2
-    assert "こんにちは" not in (tmp_path / "comment_counts" / "room.json").read_text(encoding="utf-8")
+    import lzma
+    folder = tmp_path / "comment_counts"
+    packed = folder / "room.json.xz"
+    raw = lzma.decompress(packed.read_bytes()).decode("utf-8") if packed.exists() else (folder / "room.json").read_text(encoding="utf-8")
+    assert "こんにちは" not in raw
 
 
 def test_involvement_types():

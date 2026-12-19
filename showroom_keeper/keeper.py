@@ -408,6 +408,9 @@ class Keeper:
         from . import selfcheck
 
         selfcheck.start(self)  # 自己点検 (バグチェックと自浄)。5 分ごと
+        from . import packed
+
+        packed.start(Path(self.cfg.state_file).parent)  # 記録の 2 日より前の分を、裏で xz にしまう
         from . import room_parts
 
         room_parts.start(Path(self.cfg.state_file).parent)  # ルームのページの重い部品を、暇な時に作っておく

@@ -203,7 +203,10 @@ def test_comment_counter(tmp_path):
         c.feed("aaa", 9, {"t": 1, "u": u, "cm": cm})
     c.feed("aaa", 9, {"t": 2, "u": 3})  # ギフトは数えない
     c.flush("aaa")
-    raw = (tmp_path / "comment_counts" / "aaa.json").read_text(encoding="utf-8")
+    import lzma
+    folder = tmp_path / "comment_counts"
+    packed = folder / "aaa.json.xz"
+    raw = lzma.decompress(packed.read_bytes()).decode("utf-8") if packed.exists() else (folder / "aaa.json").read_text(encoding="utf-8")
     assert "こんにちは" not in raw and "わこつ" not in raw  # 本文は残さない
     (live,) = comment_counts.load(tmp_path, "aaa")
     assert (live["comments"], live["numeric"], live["users"], live["partial"]) == (4, 2, 2, False)

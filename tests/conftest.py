@@ -38,3 +38,4 @@ def no_gift_updates(monkeypatch):
 
     # 記録のファイルの古い月を .gz にしまう裏の仕事を、ほかのテストの途中で動かさない (しまうのは test_packed で確かめる)
     monkeypatch.setattr(packed, "soon", lambda *a, **k: False)
+    monkeypatch.setattr(packed, "start", lambda *a, **k: None)

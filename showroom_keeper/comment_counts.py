@@ -1,6 +1,6 @@
 """記録しているルームのコメントの「数」だけを、配信ごとに残す (コメントとギフトの釣り合いを見るため)。
 
-リアルタイム通信のコメント (t=1) を数え、<state_dir>/comment_counts/<ルーム>.json に配信ごとの
+リアルタイム通信のコメント (t=1) を数え、<state_dir>/comment_counts/<ルーム>.json.xz に配信ごとの
 コメント数・数字だけのコメント (カウント) の数・コメントした人数と、人ごとのコメントの数 (by_user。2026-10-19 から) を書く。
 コメントの本文はファイルに残さない。人ごとの数は、ギフターの「関わり方」(課金だけ型・声の土台型など) を見るため。
 """
@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import lzma
 import os
 import re
 import threading
@@ -20,6 +21,7 @@ KEEP_DAYS = 180  # これより古い配信の数は消す
 KEEP_LIVES = 300  # 1 ルームで残す配信の数
 FORGET_AFTER = 6 * 3600  # これだけコメントが無い配信の、人数を数えるための ID を忘れる (秒)
 NUMERIC = re.compile(r"^[0-9０-９]+$")
+FILE_LOCK = threading.Lock()  # 書くのと、前の .json を xz にするのを同時にしない
 
 
 def count_dir(state_dir: Path) -> Path:
@@ -30,11 +32,20 @@ def _path(state_dir: Path, room: str) -> Path:
     return count_dir(state_dir) / f"{room}.json"
 
 
+def _xz_path(state_dir: Path, room: str) -> Path:
+    return count_dir(state_dir) / f"{room}.json.xz"
+
+
 def load(state_dir: Path, room: str) -> list[dict[str, Any]]:
-    """ルームの配信ごとのコメントの数 (古い順)。"""
+    """ルームの配信ごとのコメントの数 (古い順)。xz があればそれを読み、無ければ前の .json を読む。"""
     try:
-        data = json.loads(_path(state_dir, room).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        packed = _xz_path(state_dir, room)
+        if packed.exists():
+            raw = lzma.decompress(packed.read_bytes())
+        else:
+            raw = _path(state_dir, room).read_bytes()
+        data = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, lzma.LZMAError):
         return []
     lives = data.get("lives") if isinstance(data, dict) else None
     return [x for x in lives or [] if isinstance(x, dict)]
@@ -116,11 +127,43 @@ class CommentCounter:
             saved.update(current)
             lives = sorted((x for x in saved.values() if (x.get("last") or now) >= now - KEEP_DAYS * 86400),
                            key=lambda x: x.get("first") or 0)[-KEEP_LIVES:]
-            path = _path(self.state_dir, room)
+            raw = json.dumps({"lives": lives}, ensure_ascii=False).encode("utf-8")
+            packed = lzma.compress(raw, format=lzma.FORMAT_XZ, preset=6)
+            path = _xz_path(self.state_dir, room) if len(packed) < len(raw) else _path(self.state_dir, room)
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"lives": lives}, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, path)
+            tmp = path.with_name(path.name + ".tmp")
+            with FILE_LOCK:
+                tmp.write_bytes(packed if path.name.endswith(".xz") else raw)
+                os.replace(tmp, path)
+                other = _path(self.state_dir, room) if path.name.endswith(".xz") else _xz_path(self.state_dir, room)
+                other.unlink(missing_ok=True)
+
+
+def pack_saved(state_dir: Path) -> int:
+    """前の .json を xz にして、元の .json を消す。書いた数。"""
+    folder = count_dir(state_dir)
+    if not folder.is_dir():
+        return 0
+    done = 0
+    for path in sorted(folder.glob("*.json")):
+        room = path.name[:-5]
+        dest = _xz_path(state_dir, room)
+        with FILE_LOCK:
+            if not path.exists():
+                continue
+            if dest.exists():
+                path.unlink(missing_ok=True)
+                continue
+            raw = path.read_bytes()
+            packed = lzma.compress(raw, format=lzma.FORMAT_XZ, preset=6)
+            if len(packed) >= len(raw):
+                continue  # 小さいファイルは、xz の見出しの方が大きくなる
+            tmp = dest.with_name(dest.name + ".tmp")
+            tmp.write_bytes(packed)
+            os.replace(tmp, dest)
+            path.unlink(missing_ok=True)
+            done += 1
+    return done
 
 
 _counters: dict[str, CommentCounter] = {}

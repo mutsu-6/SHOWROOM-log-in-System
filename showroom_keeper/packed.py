@@ -1,15 +1,19 @@
-"""記録のファイル (gifts/<ルーム>.jsonl・live_events/<ルーム>.jsonl) の、終わった月の分を gzip にしまう。
+"""記録のファイル (gifts・live_events・live_ranks の <ルーム>.jsonl) の、2 日より前の分を xz にしまう。
 
-2026-11-13 に空きが 3.5GB まで減り、research.db の写しが作れなかった。gifts は 1.65GB で、gzip にすると 11〜13 分の 1、
-live_events は 9 分の 1 になる (2026-11-06 に Cursor が測った)。消さずに縮める (集めたデータは減らさない)。
+2026-11-13 に空きが 3.5GB まで減り、research.db の写しが作れなかった。消さずに縮める (集めたデータは減らさない)。
+2026-12-19 に本番の記録で測ると、今の gzip -6 より xz -6 の方が小さかった
+(ギフト 12.8 分の 1 → 26.1 分の 1、来場 7.3 → 13.2、配信の順位 3.8 → 7.0)。
+zstd -19 はギフトだけわずかに小さいが、読むのに追加の部品が要る。xz は Python の標準だけで読める。
+メモリ 2GB のサーバーでは xz -9 は使わない (縮める時に数百 MB 要る)。
 
 ## 形
-- 終わった月の分は <ルーム>.<YYYYMM>.jsonl.gz に移し、<ルーム>.jsonl には今の月の分だけを残す。
-  月が変わって CUT_DAYS 日たってから (配信中に月をまたいだ分を、急いでしまわないため)
+- 2 日より前の分は <ルーム>.<YYYYMM>.jsonl.xz に移し、<ルーム>.jsonl には新しい分だけを残す。
+  前は月が変わって CUT_DAYS 日たってから、前の月だけをしまっていた。今の月でも 2 日より前ならしまう
 - しまったあとの <ルーム>.jsonl の 1 行目には、しまったファイルの名前と、しまった分のバイト数を書く (頭書き):
-  {"packed": ["<ルーム>.202610.jsonl.gz"], "base": 123456}
-  読む所は、頭書きに書いてある .gz を古い順に読んでから、<ルーム>.jsonl の 2 行目から先を読む (read_text)。
-  .gz は、頭書きに名前が載ったあとは変えない・消さない。頭書きに載っていない .gz (途中で止まった時の残り) は読まない
+  {"packed": ["<ルーム>.202610.jsonl.xz"], "base": 123456}
+  読む所は、頭書きに書いてあるファイルを古い順に読んでから、<ルーム>.jsonl の 2 行目から先を読む (read_text)。
+  前に gzip でしまった .jsonl.gz も、頭書きに名前があれば読む。
+  しまったファイルは、頭書きに名前が載ったあとは変えない・消さない。頭書きに載っていないもの (途中で止まった時の残り) は読まない
 - 「どこまで読んだか」を覚えている所 (explore の gift_senders・gift_events・room_gift_daily・live_visits) は、
   しまう前と同じ「通しの位置」(しまった分 + 今のファイルの位置) で覚える (size・read_from)。
   しまってもファイルが小さくなったことにはならないので、表を作り直さない。research.db を前の写しに戻した時も、
@@ -27,6 +31,7 @@ from __future__ import annotations
 import gzip
 import json
 import logging
+import lzma
 import os
 import re
 import threading
@@ -41,14 +46,14 @@ log = logging.getLogger(__name__)
 
 LOCK = threading.Lock()  # 記録のファイルへの書き込み (1 行足す) と、しまったあとの入れ替え
 HEAD = b'{"packed": '
-CUT_DAYS = 2  # 月が変わってから、前の月の分をしまうまでの日数
+CUT_DAYS = 2  # これより前の分をしまう (配信中に日をまたいだ分を、急いでしまわないため)
 BUDGET = 20.0  # 1 回に使う秒数 (catchup は収集の合間の 10 分ごと・管理画面を開いた時に、60 秒あけて動く)
 RATE = 10e6  # 1 秒に読むバイト数の上限 (ディスクと CPU を取り合わないように。手元で 1 秒に 54MB しまえたので、CPU 1 つの 2 割ほど)
 BLOCK = 1 << 20  # 1 回に読む大きさ
-LEVEL = 6  # gzip の強さ (9 とほぼ同じ大きさで、ずっと速い)
+LEVEL = 6  # xz の強さ。本番の記録で -6 がいちばん小さく、メモリ 2GB でも収まる (2026-12-19)
 
 _AT = re.compile(rb'(?m)^\{"at": (\d+)')  # 記録の行は、どれも "at" から書いている (gifts.record_gift・live_events.record)
-_PART = re.compile(r"\.(\d{6})(?:-\d+)?\.jsonl\.gz$")
+_PART = re.compile(r"\.(\d{6})(?:-\d+)?\.jsonl\.(?:gz|xz)$")
 _heads: dict[str, tuple[int, int, int, list[str]]] = {}  # パス -> (inode, base, 頭書きのバイト数, しまったファイル)
 _checked: set[tuple[str, int]] = set()  # この月の分まで見終えたファイル (起き直すまで、見直さない)
 _heads_lock = threading.Lock()
@@ -56,6 +61,8 @@ _step_lock = threading.Lock()  # しまう仕事は 1 本だけ (catchup と収�
 _cleaned: set[str] = set()
 GAP = 300  # soon: 前に始めてから、次に始めるまで空ける秒数
 _soon_at = 0.0
+_soon_dirs: dict[str, Path] = {}  # しまうフォルダ。呼ぶ所が gifts だけでも、前に頼まれた live_ranks を落とさない
+_started: set[str] = set()
 
 
 # ------------------------------------------------------------------ 書く
@@ -109,8 +116,15 @@ def size(path: Path) -> int | None:
         return None
 
 
+def _open_packed(path: Path) -> Any:
+    """しまったファイルを読む。前の gzip (.gz) と、今の xz (.xz) の両方。"""
+    if path.name.endswith(".xz"):
+        return lzma.open(path, "rb")
+    return gzip.open(path, "rb")
+
+
 def read_from(path: Path, pos: int, end: int) -> bytes:
-    """通しの位置 pos から end までのバイト (pos がしまった分の中なら、.gz から読む)。"""
+    """通しの位置 pos から end までのバイト (pos がしまった分の中なら、しまったファイルから読む)。"""
     with open(path, "rb") as f:
         base, hlen, parts = _head(f)
         if pos >= base:
@@ -119,7 +133,7 @@ def read_from(path: Path, pos: int, end: int) -> bytes:
         out = bytearray()
         skip = pos
         for name in parts:
-            with gzip.open(path.parent / name, "rb") as g:
+            with _open_packed(path.parent / name) as g:
                 data = g.read()
             if skip >= len(data):
                 skip -= len(data)
@@ -138,8 +152,8 @@ def _month_end(month: int) -> float:
 
 
 def read_text(path: Path, since: float | None = None) -> str:
-    """しまった分 (.gz) と今のファイルを、古い順につないだ中身 (頭書きは除く)。無ければ OSError。
-    since なら、その時刻より前に終わった月の .gz は読まない (その月の行は、どれもその月の終わりより前)。"""
+    """しまった分と今のファイルを、古い順につないだ中身 (頭書きは除く)。無ければ OSError。
+    since なら、その時刻より前に終わった月のしまったファイルは読まない (その月の行は、どれもその月の終わりより前)。"""
     with open(path, "rb") as f:
         _, hlen, parts = _head(f)
         chunks = []
@@ -147,7 +161,7 @@ def read_text(path: Path, since: float | None = None) -> str:
             m = _PART.search(name)
             if since is not None and m and _month_end(int(m.group(1))) <= since:
                 continue
-            with gzip.open(path.parent / name, "rb") as g:
+            with _open_packed(path.parent / name) as g:
                 chunks.append(g.read())
         f.seek(hlen)
         chunks.append(f.read())
@@ -161,49 +175,59 @@ def _month(at: int) -> int:
 
 
 def cut_month(now: float | None = None) -> int:
-    """この月より前の分をしまう (月が変わって CUT_DAYS 日たつまでは、前の前の月まで)。"""
-    return _month(int((time.time() if now is None else now) - CUT_DAYS * 86400))
+    """この月より前の分をしまう、前の区切り。今は cut_before を使う。"""
+    return _month(int(cut_before(now)))
+
+
+def cut_before(now: float | None = None) -> float:
+    """この時刻より前の行をしまう。"""
+    return (time.time() if now is None else now) - CUT_DAYS * 86400
+
+
+def _line_at(line: bytes) -> int | None:
+    m = _AT.match(line)
+    if m:
+        return int(m.group(1))
+    try:
+        at = json.loads(line).get("at")
+        return int(at) if at is not None else None
+    except (ValueError, TypeError, AttributeError, OverflowError, OSError):
+        return None
 
 
 def _line_month(line: bytes) -> int | None:
-    m = _AT.match(line)
-    if m:
-        return _month(int(m.group(1)))
-    try:
-        at = json.loads(line).get("at")
-        return _month(int(at)) if at is not None else None
-    except (ValueError, TypeError, AttributeError, OverflowError, OSError):
-        return None
+    at = _line_at(line)
+    return _month(at) if at is not None else None
 
 
 class _Abort(Exception):
     pass
 
 
-def pack_file(path: Path, cut: int, holding: Callable[[], bool] = lambda: False) -> int:
-    """path の、cut の月より前の分をしまう。しまったバイト数を返す (しまう分が無ければ 0)。視聴を先にする時は _Abort。"""
+def pack_file(path: Path, cut: float, holding: Callable[[], bool] = lambda: False) -> int:
+    """path の、cut より前の分をしまう。しまったバイト数を返す (しまう分が無ければ 0)。視聴を先にする時は _Abort。"""
     room = path.name[: -len(".jsonl")]
     folder = path.parent
     temps: list[Path] = []
     finals: list[Path] = []
-    outs: dict[int, tuple[Path, Any, Any]] = {}  # 月 -> (書きかけのファイル, ファイル, gzip)
+    outs: dict[int, tuple[Path, Any, Any]] = {}  # 月 -> (書きかけのファイル, ファイル, xz)
     try:
         with open(path, "rb") as f:
             st = os.fstat(f.fileno())
             base, hlen, parts = _read_head(f)
             f.seek(hlen)
             first = f.readline()
-            m0 = _line_month(first) if first.endswith(b"\n") else None
-            if not first.endswith(b"\n") or (m0 is not None and m0 >= cut):
-                return 0  # しまう分が無い (いちばん古い行が、今の月)
+            at0 = _line_at(first) if first.endswith(b"\n") else None
+            if not first.endswith(b"\n") or (at0 is not None and at0 >= cut):
+                return 0  # しまう分が無い (いちばん古い行が、まだ新しい)
             order: list[int] = []
 
             def put(month: int, data: bytes) -> None:
                 if month not in outs:
-                    tmp = folder / f"{room}.{month}.jsonl.gz.part"
+                    tmp = folder / f"{room}.{month}.jsonl.xz.part"
                     temps.append(tmp)
                     raw = open(tmp, "wb")
-                    outs[month] = (tmp, raw, gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=LEVEL, mtime=0))
+                    outs[month] = (tmp, raw, lzma.LZMAFile(raw, mode="wb", format=lzma.FORMAT_XZ, preset=LEVEL))
                     order.append(month)
                 outs[month][2].write(data)
 
@@ -236,19 +260,21 @@ def pack_file(path: Path, cut: int, holding: Callable[[], bool] = lambda: False)
                 ats = [int(x) for x in _AT.findall(data)]
                 lo = _month(min(ats)) if ats else None
                 hi = _month(max(ats)) if ats else None
-                if ats and lo == hi and not pending and max(run or 0, hi) < cut:  # ふつう: 1 つの月の行だけ
+                newest = max(ats) if ats else None
+                if ats and lo == hi and not pending and newest is not None and newest < cut:  # ふつう: 1 つの月の、しまう行だけ
                     run = max(run or 0, hi)
                     put(run, data)
                     offset += len(data)
-                else:  # 月の変わり目など: 1 行ずつ
+                else:  # 月の変わり目・しまう境目など: 1 行ずつ
                     for line in data.splitlines(keepends=True):
-                        mm = _line_month(line)
+                        at = _line_at(line)
+                        mm = _month(at) if at is not None else None
                         if mm is not None:
                             run = mm if run is None else max(run, mm)  # 前の行より古い時刻の行は、前の行と同じ月に入れる
                         if run is None:
                             pending.append(line)
                             continue
-                        if run >= cut:
+                        if at is not None and at >= cut:
                             stop = True
                             break
                         for p in pending:
@@ -268,10 +294,10 @@ def pack_file(path: Path, cut: int, holding: Callable[[], bool] = lambda: False)
                 raw.flush()
                 os.fsync(raw.fileno())
                 raw.close()
-                name, n = f"{room}.{month}.jsonl.gz", 1
-                while name in parts or name in names:  # 頭書きに載った .gz は変えない
+                name, n = f"{room}.{month}.jsonl.xz", 1
+                while name in parts or name in names:  # 頭書きに載ったファイルは変えない
                     n += 1
-                    name = f"{room}.{month}-{n}.jsonl.gz"
+                    name = f"{room}.{month}-{n}.jsonl.xz"
                 os.replace(tmp, folder / name)
                 temps.remove(tmp)
                 finals.append(folder / name)
@@ -327,15 +353,19 @@ def pack_file(path: Path, cut: int, holding: Callable[[], bool] = lambda: False)
 
 
 def soon(dirs: list[Path], holding: Callable[[], bool] = lambda: False) -> bool:
-    """裏のスレッドで step を 1 回動かす (動いている時・GAP 秒以内に始めた時・視聴を先にする時は何もしない)。始めたら True。"""
+    """裏のスレッドで step を 1 回動かす (動いている時・GAP 秒以内に始めた時・視聴を先にする時は何もしない)。始めたら True。
+    フォルダは覚える。次に始める時は、前に頼まれたフォルダも一緒にしまう。"""
     global _soon_at
+    for folder in dirs:
+        _soon_dirs[str(folder)] = Path(folder)
     if holding() or _step_lock.locked() or time.time() - _soon_at < GAP:
         return False
     _soon_at = time.time()
+    todo = list(_soon_dirs.values())
 
     def run() -> None:
         try:
-            step(dirs, holding)
+            step(todo, holding)
         except Exception as e:  # noqa: BLE001
             log.warning("記録のファイルの古い分をしまう仕事が進みませんでした: %s", e)
 
@@ -348,7 +378,7 @@ def _clean(folder: Path) -> None:
     if str(folder) in _cleaned:
         return
     _cleaned.add(str(folder))
-    for pattern in ("*.jsonl.gz.part", "*.jsonl.new"):
+    for pattern in ("*.jsonl.gz.part", "*.jsonl.xz.part", "*.jsonl.new"):
         for p in folder.glob(pattern):
             try:
                 p.unlink()
@@ -358,7 +388,7 @@ def _clean(folder: Path) -> None:
 
 def step(dirs: list[Path], holding: Callable[[], bool] = lambda: False, budget: float = BUDGET,
          now: float | None = None) -> bool:
-    """BUDGET 秒まで、記録のファイルの終わった月の分をしまう。全部見終えていれば True (そのあとは、月が変わるまで何もしない)。"""
+    """BUDGET 秒まで、記録のファイルの 2 日より前の分をしまう。全部見終えていれば True (そのあとは、日が変わるまで何もしない)。"""
     if not _step_lock.acquire(blocking=False):
         return False  # ほかで動いている
     try:
@@ -369,13 +399,14 @@ def step(dirs: list[Path], holding: Callable[[], bool] = lambda: False, budget: 
 
 def _step(dirs: list[Path], holding: Callable[[], bool], budget: float, now: float | None) -> bool:
     until = time.monotonic() + budget
-    cut = cut_month(now)
+    cut = cut_before(now)
+    day = int(cut // 86400)
     for folder in dirs:
         if not folder.is_dir():
             continue
         _clean(folder)
         for path in sorted(folder.glob("*.jsonl")):
-            key = (str(path), cut)
+            key = (str(path), day)
             if key in _checked:
                 continue
             if holding() or time.monotonic() > until:
@@ -388,3 +419,26 @@ def _step(dirs: list[Path], holding: Callable[[], bool], budget: float, now: flo
                 log.warning("%s の古い分をしまえませんでした: %s", path.name, e)
             _checked.add(key)
     return True
+
+
+def start(state_dir: Path) -> None:
+    """管理画面を開かなくても、記録の古い分をしまい続ける (keeper の起動で 1 回)。"""
+    key = str(state_dir)
+    if key in _started:
+        return
+    _started.add(key)
+
+    def loop() -> None:
+        from . import comment_counts, gifts, live_events, memory, stage_ranks
+
+        while True:
+            try:
+                soon([gifts.gift_dir(state_dir), live_events.event_dir(state_dir),
+                      stage_ranks.rank_dir(state_dir)], memory.holding)
+                if not memory.holding():
+                    comment_counts.pack_saved(state_dir)
+            except Exception as e:  # noqa: BLE001 - しまう仕事の失敗で keeper を止めない
+                log.warning("記録のファイルの古い分をしまう仕事が進みませんでした: %s", e)
+            time.sleep(GAP)
+
+    threading.Thread(target=loop, name="pack-records-loop", daemon=True).start()

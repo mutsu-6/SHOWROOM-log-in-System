@@ -1,7 +1,8 @@
-"""記録のファイルの終わった月の分を .gz にしまう (packed.py)。しまっても、表の中身・読める記録が変わらないこと。"""
+"""記録のファイルの 2 日より前の分を xz にしまう (packed.py)。しまっても、表の中身・読める記録が変わらないこと。"""
 
 import gzip
 import json
+import lzma
 from datetime import datetime
 
 import pytest
@@ -12,8 +13,10 @@ from showroom_keeper.status import JST
 
 OCT = datetime(2026, 10, 15, 12, tzinfo=JST).timestamp()
 NOV = datetime(2026, 11, 5, 12, tzinfo=JST).timestamp()
+NOV6 = datetime(2026, 11, 6, 12, tzinfo=JST).timestamp()  # 10 月は 2 日より前。11 月 5 日の分は、まだしまわない
 NOV13 = datetime(2026, 11, 13, 12, tzinfo=JST).timestamp()
 DEC = datetime(2026, 12, 5, 12, tzinfo=JST).timestamp()
+DEC6 = datetime(2026, 12, 6, 12, tzinfo=JST).timestamp()  # 11 月は 2 日より前。12 月 5 日の分は、まだしまわない
 DEC10 = datetime(2026, 12, 10, 12, tzinfo=JST).timestamp()
 REAL_SOON = packed.soon  # conftest がほかのテストで止める前の、本物
 
@@ -22,6 +25,7 @@ REAL_SOON = packed.soon  # conftest がほかのテストで止める前の、�
 def fresh(monkeypatch):
     monkeypatch.setattr(packed, "_heads", {})
     monkeypatch.setattr(packed, "_checked", set())
+    monkeypatch.setattr(packed, "_soon_dirs", {})
     monkeypatch.setattr(packed, "RATE", 1e12)
     monkeypatch.setattr(listing, "_file_cache", {})
 
@@ -88,12 +92,12 @@ def test_finished_months_go_to_gz_and_nothing_is_lost(tmp_path):
     events = live_events.load(tmp_path, "aaa")
     raw = (gifts.gift_dir(tmp_path) / "aaa.jsonl").read_bytes()
 
-    assert _pack(tmp_path, NOV13)
-    gz = gifts.gift_dir(tmp_path) / "aaa.202610.jsonl.gz"
-    assert gz.exists() and (live_events.event_dir(tmp_path) / "aaa.202610.jsonl.gz").exists()
+    assert _pack(tmp_path, NOV6)
+    xz = gifts.gift_dir(tmp_path) / "aaa.202610.jsonl.xz"
+    assert xz.exists() and (live_events.event_dir(tmp_path) / "aaa.202610.jsonl.xz").exists()
     now = (gifts.gift_dir(tmp_path) / "aaa.jsonl").read_bytes()
-    assert now.startswith(b'{"packed": ["aaa.202610.jsonl.gz"]') and len(now) < len(raw) / 3
-    assert gzip.decompress(gz.read_bytes()) + now.split(b"\n", 1)[1] == raw  # つなぐと、しまう前と同じ
+    assert now.startswith(b'{"packed": ["aaa.202610.jsonl.xz"]') and len(now) < len(raw) / 3
+    assert lzma.decompress(xz.read_bytes()) + now.split(b"\n", 1)[1] == raw  # つなぐと、しまう前と同じ
 
     # 読む所は、しまう前と同じ中身を返す。表は作り直さず、そのまま
     listing._file_cache.clear()
@@ -129,7 +133,7 @@ def test_a_new_or_restored_research_db_reads_the_gz_too(tmp_path):
     path.write_bytes(keep)
     epath.write_bytes(ekeep)
     packed._heads.clear()
-    assert _pack(tmp_path, NOV13)
+    assert _pack(tmp_path, NOV6)
     assert _same(_tables(tmp_path), full)
 
     _drop_db(tmp_path)  # 何も無い research.db
@@ -139,14 +143,14 @@ def test_a_new_or_restored_research_db_reads_the_gz_too(tmp_path):
 def test_packing_twice_keeps_the_order(tmp_path):
     _catalog(tmp_path)
     _fill(tmp_path)
-    _pack(tmp_path, NOV13)
+    _pack(tmp_path, NOV6)
     for i in range(20):
         _gift(tmp_path, "aaa", DEC + i, 500)
     path = gifts.gift_dir(tmp_path) / "aaa.jsonl"
     whole = packed.read_text(path)
     mid = packed.size(path)
-    assert _pack(tmp_path, DEC10)
-    assert json.loads(path.read_bytes().split(b"\n", 1)[0])["packed"] == ["aaa.202610.jsonl.gz", "aaa.202611.jsonl.gz"]
+    assert _pack(tmp_path, DEC6)
+    assert json.loads(path.read_bytes().split(b"\n", 1)[0])["packed"] == ["aaa.202610.jsonl.xz", "aaa.202611.jsonl.xz"]
     assert packed.read_text(path) == whole
     assert packed.size(path) == mid
     assert packed.read_from(path, 10, mid) == whole.encode()[10:]
@@ -154,12 +158,12 @@ def test_packing_twice_keeps_the_order(tmp_path):
     assert packed.read_from(path, 0, mid) == whole.encode()
 
 
-def test_nothing_is_packed_until_two_days_into_the_month(tmp_path):
+def test_nothing_is_packed_until_two_days_old(tmp_path):
     _fill(tmp_path)
     raw = (gifts.gift_dir(tmp_path) / "aaa.jsonl").read_bytes()
-    _pack(tmp_path, datetime(2026, 11, 2, 12, tzinfo=JST).timestamp())  # 11/2 は、まだ 10 月をしまわない
+    _pack(tmp_path, datetime(2026, 10, 7, 12, tzinfo=JST).timestamp())  # いちばん古い行も、まだ 2 日たっていない
     assert (gifts.gift_dir(tmp_path) / "aaa.jsonl").read_bytes() == raw
-    assert not list(gifts.gift_dir(tmp_path).glob("*.gz"))
+    assert not list(gifts.gift_dir(tmp_path).glob("*.xz"))
 
 
 def test_lines_written_while_packing_are_kept(tmp_path, monkeypatch):
@@ -175,7 +179,7 @@ def test_lines_written_while_packing_are_kept(tmp_path, monkeypatch):
 
     path = gifts.gift_dir(tmp_path) / "aaa.jsonl"
     count = len(gifts.load_recorded(tmp_path, "aaa"))
-    packed.step([gifts.gift_dir(tmp_path)], holding=writing, now=NOV13)
+    packed.step([gifts.gift_dir(tmp_path)], holding=writing, now=NOV6)
     assert added and path.read_bytes().startswith(packed.HEAD)
     assert len(gifts.load_recorded(tmp_path, "aaa")) == count + len(added)
 
@@ -186,23 +190,23 @@ def test_stopping_midway_leaves_the_file_as_it_was(tmp_path, monkeypatch):
     path = gifts.gift_dir(tmp_path) / "aaa.jsonl"
     raw = path.read_bytes()
     calls = []
-    assert not packed.step([gifts.gift_dir(tmp_path)], holding=lambda: calls.append(1) or len(calls) > 3, now=NOV13)
+    assert not packed.step([gifts.gift_dir(tmp_path)], holding=lambda: calls.append(1) or len(calls) > 3, now=NOV6)
     assert path.read_bytes() == raw
     assert sorted(p.name for p in gifts.gift_dir(tmp_path).iterdir()) == ["aaa.jsonl"]
     # 載っていない .gz (前に途中で止まった残り) は読まない
     (gifts.gift_dir(tmp_path) / "aaa.202610.jsonl.gz").write_bytes(gzip.compress(raw))
     assert packed.read_text(path) == raw.decode()
-    assert packed.step([gifts.gift_dir(tmp_path)], now=NOV13)  # 次の回にしまう (残りは上書き)
+    assert packed.step([gifts.gift_dir(tmp_path)], now=NOV6)  # 次の回にしまう (残りは上書き)
     assert packed.read_text(path) == raw.decode()
 
 
 def test_files_already_checked_are_not_read_again(tmp_path, monkeypatch):
     _fill(tmp_path)
-    assert _pack(tmp_path, NOV13)
+    assert _pack(tmp_path, NOV6)
     opened = []
     real = packed.pack_file
     monkeypatch.setattr(packed, "pack_file", lambda *a, **k: opened.append(a) or real(*a, **k))
-    assert _pack(tmp_path, NOV13)
+    assert _pack(tmp_path, NOV6)
     assert opened == []
 
 
@@ -212,10 +216,55 @@ def test_soon_runs_one_step_in_the_background(tmp_path, monkeypatch):
     real = REAL_SOON
     monkeypatch.setattr(packed, "_soon_at", 0.0)
     _fill(tmp_path)
-    monkeypatch.setattr(packed, "cut_month", lambda now=None: 202611)
+    monkeypatch.setattr(packed, "cut_before", lambda now=None: NOV6 - packed.CUT_DAYS * 86400)
     assert real([gifts.gift_dir(tmp_path)])
     assert not real([gifts.gift_dir(tmp_path)])  # GAP 秒は、続けて始めない
     for t in threading.enumerate():
         if t.name == "pack-records":
             t.join(10)
-    assert (gifts.gift_dir(tmp_path) / "aaa.202610.jsonl.gz").exists()
+    assert (gifts.gift_dir(tmp_path) / "aaa.202610.jsonl.xz").exists()
+
+
+def test_old_gzip_archives_are_still_read(tmp_path):
+    """前に gzip でしまったファイルは、頭書きに名前があれば読む。"""
+    _catalog(tmp_path)
+    _fill(tmp_path)
+    path = gifts.gift_dir(tmp_path) / "aaa.jsonl"
+    raw = path.read_bytes()
+    lines = raw.splitlines(keepends=True)
+    old = b"".join(lines[:300])
+    rest = b"".join(lines[300:])
+    (gifts.gift_dir(tmp_path) / "aaa.202610.jsonl.gz").write_bytes(gzip.compress(old))
+    head = json.dumps({"packed": ["aaa.202610.jsonl.gz"], "base": len(old)}) + "\n"
+    path.write_bytes(head.encode() + rest)
+    packed._heads.clear()
+    assert packed.read_text(path).encode() == raw
+    assert packed.read_from(path, 0, len(raw)) == raw
+
+
+def test_live_ranks_older_than_two_days_are_packed_and_still_read(tmp_path):
+    from showroom_keeper import stage_ranks
+
+    stage_ranks.append(tmp_path, "aaa", 1, [[1, 8]], OCT)
+    stage_ranks.append(tmp_path, "aaa", 1, [[1, 7]], NOV)
+    before = stage_ranks.last_per_live(tmp_path, "aaa")
+    assert packed.step([stage_ranks.rank_dir(tmp_path)], now=NOV6)
+    assert (stage_ranks.rank_dir(tmp_path) / "aaa.202610.jsonl.xz").exists()
+    assert stage_ranks.last_per_live(tmp_path, "aaa") == before
+    stage_ranks.append(tmp_path, "aaa", 2, [[3, 7]], NOV + 100)
+    assert stage_ranks.last_per_live(tmp_path, "aaa")[2]["ranks"] == [[3, 7]]
+
+
+def test_comment_counts_read_plain_json_and_pack_it(tmp_path):
+    from showroom_keeper import comment_counts
+
+    folder = comment_counts.count_dir(tmp_path)
+    folder.mkdir()
+    lives = [{"live_id": i, "comments": 4, "numeric": 1, "users": 2, "partial": False,
+              "last": int(NOV), "by_user": {str(u): 3 for u in range(40)}} for i in range(30)]
+    (folder / "aaa.json").write_text(json.dumps({"lives": lives}), encoding="utf-8")
+    assert comment_counts.load(tmp_path, "aaa")[0]["comments"] == 4
+    assert comment_counts.pack_saved(tmp_path) == 1
+    assert not (folder / "aaa.json").exists()
+    assert (folder / "aaa.json.xz").exists()
+    assert comment_counts.load(tmp_path, "aaa")[0]["comments"] == 4

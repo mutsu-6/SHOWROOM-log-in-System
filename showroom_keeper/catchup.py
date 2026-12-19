@@ -43,7 +43,7 @@ def soon(state_dir: Path) -> bool:
 
 def _run(state_dir: Path, mark: bool = True) -> None:
     global _running
-    from . import explore, gifts, listing, live_events, packed, search_index, shrink
+    from . import comment_counts, explore, gifts, listing, live_events, packed, search_index, shrink, stage_ranks
     from .research_store import Store
 
     try:
@@ -70,8 +70,10 @@ def _run(state_dir: Path, mark: bool = True) -> None:
                 shrink.step(s, memory.holding)  # データを消さずに research.db を小さくする (少しずつ。終われば表を見るだけ)
             except Exception as e:  # noqa: BLE001 - できなくても、次にまた続ける
                 log.warning("research.db を小さくする仕事が進みませんでした: %s", e)
-            # 記録のファイルの終わった月の分を .gz にしまう (別のスレッドで少しずつ。見終えれば、月が変わるまで何もしない)
-            packed.soon([gifts.gift_dir(state_dir), live_events.event_dir(state_dir)], memory.holding)
+            # 記録のファイルの 2 日より前の分を xz にしまう (別のスレッドで少しずつ)
+            packed.soon([gifts.gift_dir(state_dir), live_events.event_dir(state_dir),
+                         stage_ranks.rank_dir(state_dir)], memory.holding)
+            comment_counts.pack_saved(state_dir)
     except Exception as e:  # noqa: BLE001
         log.debug("新しい分を足せませんでした: %s", e)
     finally:
