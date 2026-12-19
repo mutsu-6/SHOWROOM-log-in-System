@@ -307,6 +307,8 @@ def test_alerts_for_login_disk_and_backup(tmp_path, monkeypatch):
     assert build_alerts(tmp_path, {}, now) == ["research.db のバックアップに失敗しました: ディスクの空きが足りません"]
     backup._save_last(tmp_path, {"ok": True, "at": now - 3 * 86400})
     assert "2 日以上" in build_alerts(tmp_path, {}, now)[0]
+    backup._save_last(tmp_path, {"ok": True, "at": now - 3 * 86400, "skipped": True})
+    assert build_alerts(tmp_path, {}, now) == []
     backup._save_last(tmp_path, {"ok": True, "at": now})
     usage = namedtuple("usage", "total used free")
     monkeypatch.setattr(shutil, "disk_usage", lambda p: usage(10 << 30, 9 << 30, 1 << 30))
