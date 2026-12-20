@@ -42,6 +42,8 @@ log = logging.getLogger("entrance_service")
 LOGIN_FILE = "entrance_login.json"  # この入室だけのログインの Cookie (パスワードは書かない)
 STATUS_FILE = "entrance_status.json"  # 動いている印
 SEED_STATE = "storage_state.json"  # 本体のログイン状態 (最初の 1 回だけ写す)
+MAIN_SETTINGS = "settings.json"  # 本体の管理画面で保存したルームの設定 (視聴するルーム・行かないルーム)
+MAIN_ALIVE = 3600.0  # 本体のログイン状態がこの秒数のうちに保存されていれば、本体が動いているとみなす (本体は 10 分ごとに保存する)
 ONLIVES_TIMEOUT = 30.0
 LOGIN_RETRY_FIRST = 1800.0  # ログインし直せなかった時、次に試すまでの秒数 (失敗が続くたびに倍)
 LOGIN_RETRY_MAX = 86400.0
@@ -246,6 +248,34 @@ def seed(settings: Settings, account: Account) -> list[str]:
     return done
 
 
+def main_skip(seed_dir: Path | None, now: float | None = None) -> set[str]:
+    """本体の管理画面の設定から、入室しないルームを読む (同じサーバーにいる時だけ。読めなければ空)。
+
+    行かないルームは、いつも入れない。視聴するルームは、本体がブラウザで入っているので、本体が動いている間だけ入れない
+    (本体を止めたあとは、そのルームにも入室する)。"""
+    if seed_dir is None:
+        return set()
+    try:
+        data = json.loads((seed_dir / MAIN_SETTINGS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(data, dict):
+        return set()
+
+    def keys(name: str) -> set[str]:
+        v = data.get(name)
+        return {str(k).strip() for k in v if str(k).strip()} if isinstance(v, list) else set()
+
+    out = keys("no_visit_rooms")
+    try:
+        alive = (time.time() if now is None else now) - (seed_dir / SEED_STATE).stat().st_mtime <= MAIN_ALIVE
+    except OSError:
+        alive = False
+    if alive:
+        out |= keys("rooms")
+    return out
+
+
 class _Entrance(AllRoomsEntrance):
     """入室を 1 件済ませるたび・一覧を 1 回見るたびに、進んだ印 (beat) を付ける (見張り用)。"""
 
@@ -285,6 +315,13 @@ class EntranceService:
         self._problems: dict[str, float] = {}  # 知らせた困りごと → 最後に知らせた時刻
         self.entrance = _Entrance(settings.interval, self._lives, self._cookies, skip=settings.skip,
                                   state_dir=settings.state_dir)
+
+    def refresh_skip(self) -> None:
+        """入室しないルームを、.env の指定と本体の管理画面の設定から決め直す (管理画面で変えたら、次の一覧から効く)。"""
+        skip = set(self.s.skip) | main_skip(self.s.seed_dir, self._clock())
+        if skip != self.entrance.skip:
+            log.info("入室しないルーム: %d 件", len(skip))
+            self.entrance.skip = skip
 
     async def _lives(self) -> list[RoomStatus]:
         lives = await asyncio.to_thread(self._fetch)
@@ -446,6 +483,7 @@ class EntranceService:
         keep = asyncio.create_task(self._keep(), name="keep")
         try:
             while True:
+                self.refresh_skip()
                 await self.entrance.step()
                 await asyncio.sleep(self.s.interval)
         finally:

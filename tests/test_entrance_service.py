@@ -244,3 +244,24 @@ async def test_status_file_and_check(tmp_path):
 
 async def _nosleep(_):
     return None
+
+
+def test_skip_follows_main_admin_settings(tmp_path):
+    main = tmp_path / "main"
+    main.mkdir()
+    (main / "settings.json").write_text(json.dumps({"rooms": ["view1"], "no_visit_rooms": ["never"]}))
+    (main / "storage_state.json").write_text("{}")
+    svc, _, _, now = service(tmp_path, {}, seed_dir=main, skip=["fromenv"])
+    t = (main / "storage_state.json").stat().st_mtime
+    now[0] = t + 60
+    svc.refresh_skip()
+    # 本体が動いている間は、本体が視聴するルームにも入らない。管理画面で変えたら次から効く
+    assert svc.entrance.skip == {"fromenv", "view1", "never"}
+    (main / "settings.json").write_text(json.dumps({"rooms": ["view2"], "no_visit_rooms": ["never"]}))
+    svc.refresh_skip()
+    assert svc.entrance.skip == {"fromenv", "view2", "never"}
+    # 本体が止まったら (ログイン状態が 1 時間保存されていない)、視聴していたルームにも入室する
+    now[0] = t + es.MAIN_ALIVE + 60
+    svc.refresh_skip()
+    assert svc.entrance.skip == {"fromenv", "never"}
+    assert es.main_skip(tmp_path / "none") == set()
