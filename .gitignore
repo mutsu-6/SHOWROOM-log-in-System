@@ -17,3 +17,5 @@ showroom_keeper/LATEST
 .auto-update-latest-copied
 .no-auto-update
 .auto-update-build-failed
+# 全ルームの入室だけの記録 (ログインの Cookie を含む)
+entrance/data/
