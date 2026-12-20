@@ -15,12 +15,8 @@ def no_gift_updates(monkeypatch):
     monkeypatch.setattr(keeper.Keeper, "_gift_updates", idle)
     monkeypatch.setattr(keeper.Keeper, "_research_updates", idle)
     monkeypatch.setattr(keeper.Keeper, "_backup_updates", idle)
-    # 管理画面のテストで、GitHub に最新の版を問い合わせない
-    import time
+    from showroom_keeper import onlives
 
-    from showroom_keeper import onlives, version
-
-    monkeypatch.setitem(version._latest, "at", time.time())
     onlives.clear()  # 配信中の一覧の使い回しを、前のテストから持ち込まない
     from showroom_keeper import memory
 

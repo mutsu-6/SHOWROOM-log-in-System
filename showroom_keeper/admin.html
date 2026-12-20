@@ -2548,18 +2548,18 @@ function watchSection() {
 }
 
 /* ------------------------------------------------------------ 上の状態の表示と、つなぎ道 */
-// サーバーで動いている版が、GitHub の作業ブランチの最新より古い時に知らせる
+// サーバーで動いている版が、テストの通った最新の版 (自動の更新が書く LATEST) より古い時に知らせる
 const versionText = (v) => v ? `${v.commit.slice(0, 7)}${v.date ? ` (${String(v.date).slice(0, 16).replace("T", " ")})` : ""}` : "不明";
 function versionPill(v) {
   if (!v || !v.outdated) return "";
-  return `<a class="pill warn" href="#collect" title="動いている版 ${esc(versionText(v.current))}\nGitHub の最新 ${esc(versionText(v.latest))}: ${esc(v.latest.message || "")}">新しい版があります</a>`;
+  return `<a class="pill warn" href="#collect" title="動いている版 ${esc(versionText(v.current))}\nテストの通った最新 ${esc(versionText(v.latest))}">新しい版があります</a>`;
 }
 function renderVersion(v) {
   const box = $("#r-version");
   if (!box || !v) return;
   box.innerHTML = !v.current ? "動いている版: 不明 (tools/update.sh か「サーバーを更新する」で更新すると出ます)"
-    : `動いている版: ${esc(versionText(v.current))}${v.latest ? ` ・ GitHub の最新: ${esc(versionText(v.latest))} 「${esc(v.latest.message || "")}」` : ""}`
-      + (v.outdated === true ? ` ・ <b style="color:var(--warn)">更新が残っています。Mac の「サーバーを更新する.command」をダブルクリックしてください</b>`
+    : `動いている版: ${esc(versionText(v.current))}${v.latest ? ` ・ テストの通った最新: ${esc(versionText(v.latest))}` : ""}`
+      + (v.outdated === true ? ` ・ <b style="color:var(--warn)">更新が残っています (自動の更新が 5〜10 分で入れます)</b>`
         : v.outdated === false ? " ・ 最新です" : "");
 }
 // 自己点検 (バグチェックと自浄)
