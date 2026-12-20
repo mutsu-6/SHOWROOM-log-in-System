@@ -14,5 +14,6 @@ showroom_keeper/VERSION
 showroom_keeper/LATEST
 .auto-update-failed
 .auto-update-waiting
+.auto-update-latest-copied
 .no-auto-update
 .auto-update-build-failed

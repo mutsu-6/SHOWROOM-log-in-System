@@ -26,9 +26,16 @@ if ! git fetch -q origin "$PASSED"; then
   exit 0
 fi
 latest=$(git rev-parse "origin/$PASSED")
-# 管理画面の「最新の版」。VERSION と同じ 1 行 (短い番号と日時)
-git log -1 --format='%h %ci' "$latest" > showroom_keeper/LATEST
-sudo docker compose exec -T showroom-keeper sh -c 'cat > /app/showroom_keeper/LATEST' < showroom_keeper/LATEST 2>/dev/null || true
+# 管理画面の「最新の版」。VERSION と同じ 1 行 (短い番号と日時)。中身が変わった時だけ書く
+latest_line=$(git log -1 --format='%h %ci' "$latest")
+if [ "$(cat showroom_keeper/LATEST 2>/dev/null)" != "$latest_line" ]; then
+  printf '%s\n' "$latest_line" > showroom_keeper/LATEST
+fi
+if [ "$(cat .auto-update-latest-copied 2>/dev/null)" != "$latest_line" ]; then
+  if sudo docker compose exec -T showroom-keeper sh -c 'cat > /app/showroom_keeper/LATEST' < showroom_keeper/LATEST 2>/dev/null; then
+    printf '%s\n' "$latest_line" > .auto-update-latest-copied
+  fi
+fi
 # 作業ブランチの先が、まだテストを通っていない (または失敗した) 時は入れない
 if [ "$tip" != "$latest" ]; then
   short=$(git rev-parse --short "$tip")
@@ -72,3 +79,9 @@ if ! bash tools/update.sh; then
   exit 1
 fi
 rm -f .auto-update-build-failed
+# 作り直したコンテナには、起動の時点の LATEST が入る。念のため、いまの中身をもう一度書く
+if sudo docker compose exec -T showroom-keeper sh -c 'cat > /app/showroom_keeper/LATEST' < showroom_keeper/LATEST 2>/dev/null; then
+  printf '%s\n' "$latest_line" > .auto-update-latest-copied
+else
+  rm -f .auto-update-latest-copied
+fi
