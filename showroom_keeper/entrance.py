@@ -290,6 +290,8 @@ class AllRoomsEntrance(RoomEntrance):
         self._reported_at = now
         # 配信中の一覧に最後に出た時刻。しばらく出てこないルームは、入室済みの記録から消す (記録を小さく保つ)
         self._seen: dict[str, float] = {k: now for k in self.entered}
+        self.lives_at: float | None = None  # 配信中の一覧を最後に取れた時刻 (入室だけで動かす時の見張り用)
+        self.last_hour: dict[str, int] | None = None  # 前の 1 時間に入室した件数・失敗した件数
 
     async def run(self) -> None:
         log.info("SHOWROOM の全ルームで、配信が始まったら一度だけ入室します")
@@ -306,6 +308,7 @@ class AllRoomsEntrance(RoomEntrance):
             log.debug("配信中の一覧を取得できません: %s", e)
             return
         now = self._clock()
+        self.lives_at = now
         for status in lives:
             self._seen[status.room_url_key] = now
         gone = [k for k in self.entered if now - self._seen.get(k, now) > FORGET_AFTER]
@@ -318,6 +321,7 @@ class AllRoomsEntrance(RoomEntrance):
         if now - self._reported_at >= REPORT_EVERY:
             self._reported_at = now
             log.info("全ルームの入室: この 1 時間に %d 件入室しました (失敗 %d 件)", self.counts["entered"], self.counts["failed"])
+            self.last_hour = dict(self.counts)
             self.counts = {"entered": 0, "failed": 0}
         for status in lives:
             if status.room_url_key in self.skip or not self._due(status):

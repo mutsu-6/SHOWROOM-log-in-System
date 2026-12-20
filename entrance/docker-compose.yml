@@ -1,0 +1,27 @@
+# 全ルームの入室だけを、本体 (リポジトリの一番上の docker-compose.yml) と別に動かす。くわしくは docs/入室だけで動かす.md
+# 本体とは別の「まとまり」(name) なので、本体の自動の更新 (docker compose up -d --build) では作り直されず、止まらない。
+# 起動: このフォルダで `sudo docker compose up -d --build`。記録は entrance/data/ に残る
+name: showroom-entrance
+
+services:
+  entrance:
+    build:
+      context: ..
+      dockerfile: entrance/Dockerfile
+    restart: unless-stopped
+    # ID・パスワードなど (このフォルダの .env。書き方は env.example)
+    env_file: .env
+    environment:
+      SHOWROOM_ENTRANCE_DIR: /data
+      # 最初の 1 回だけ、本体のログイン状態・入室済みの記録・訪問者の印を写す (本体が同じサーバーに無ければ空のまま)
+      SHOWROOM_ENTRANCE_SEED_DIR: /seed
+    volumes:
+      - ./data:/data
+      - ../data:/seed:ro
+    # メモリが足りなくなった時、ブラウザ (本体) より後に止められるように。上限も小さく決める
+    mem_limit: 160m
+    oom_score_adj: -500
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "3"}
