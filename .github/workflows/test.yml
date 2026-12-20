@@ -1,5 +1,8 @@
 name: test
-on: [push, pull_request]
+on:
+  push:
+    branches: [claude/showroom-login-persistence-gfdxzo]
+  pull_request:
 jobs:
   test:
     # ubuntu-latest が 26.04 になり、Python 3.9 が入れられなくなった (2026-11-14。テストが動く前に失敗し、
@@ -15,3 +18,27 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
+  # 作業ブランチのテストが両方通った時だけ、そのコミットを ci-passed に進める。
+  # サーバーの自動の更新は、GitHub の API ではなくこのブランチを見る (リポジトリが非公開でも、読む鍵だけで足りる)。
+  # GITHUB_TOKEN で押した更新は、次のワークフローを起こさない
+  mark-passed:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/claude/showroom-login-persistence-gfdxzo'
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: テストが通ったコミットを ci-passed に進める
+        run: |
+          set -e
+          git fetch origin ci-passed || true
+          if git rev-parse -q --verify origin/ci-passed >/dev/null; then
+            if ! git merge-base --is-ancestor origin/ci-passed "$GITHUB_SHA"; then
+              echo "ci-passed の方が新しいので、戻しません"
+              exit 0
+            fi
+          fi
+          git push origin "$GITHUB_SHA:refs/heads/ci-passed"
