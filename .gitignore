@@ -10,6 +10,10 @@ logs/
 uv.lock
 # 動いている版 (tools/update.sh が作り直す前に書く)
 showroom_keeper/VERSION
+# テストが通った最新の版 (tools/auto-update.sh が書く)
+showroom_keeper/LATEST
 .auto-update-failed
+.auto-update-waiting
+.auto-update-latest-copied
 .no-auto-update
 .auto-update-build-failed
