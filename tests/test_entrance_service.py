@@ -251,20 +251,45 @@ def test_skip_follows_main_admin_settings(tmp_path):
     main.mkdir()
     (main / "settings.json").write_text(json.dumps({"rooms": ["view1"], "no_visit_rooms": ["never"]}))
     (main / "storage_state.json").write_text("{}")
-    svc, _, _, now = service(tmp_path, {}, seed_dir=main, skip=["fromenv"])
+    svc, _, _, now = service(tmp_path, {}, seed_dir=main, skip=["fromenv", "view1"])
     t = (main / "storage_state.json").stat().st_mtime
     now[0] = t + 60
     svc.refresh_skip()
-    # 本体が動いている間は、本体が視聴するルームにも入らない。管理画面で変えたら次から効く
-    assert svc.entrance.skip == {"fromenv", "view1", "never"}
+    # 行かないルームには入らない。本体が視聴するルームは、.env にあっても席だけ取る
+    assert svc.entrance.skip == {"fromenv", "never"} and svc.entrance.seat_only == {"view1"}
     (main / "settings.json").write_text(json.dumps({"rooms": ["view2"], "no_visit_rooms": ["never"]}))
     svc.refresh_skip()
-    assert svc.entrance.skip == {"fromenv", "view2", "never"}
-    # 本体が止まったら (ログイン状態が 1 時間保存されていない)、視聴していたルームにも入室する
+    assert svc.entrance.skip == {"fromenv", "view1", "never"} and svc.entrance.seat_only == {"view2"}
+    # 本体が止まったら (ログイン状態が 1 時間保存されていない)、視聴していたルームにもふつうに入室する
     now[0] = t + es.MAIN_ALIVE + 60
     svc.refresh_skip()
-    assert svc.entrance.skip == {"fromenv", "never"}
-    assert es.main_skip(tmp_path / "none") == set()
+    assert svc.entrance.skip == {"fromenv", "view1", "never"} and svc.entrance.seat_only == set()
+    assert es.main_rooms(tmp_path / "none") == (set(), set())
+
+
+async def test_viewed_room_gets_only_a_seat(tmp_path):
+    asked = []
+
+    class S:
+        uuid = "u1"
+
+        def __init__(self, cookies, uuid=None):
+            pass
+
+        def get(self, path, referer=None):
+            asked.append(path)
+            return '{"is_login": true, "user_id": 5}' if "current_user" in path else '{"ok": 1}'
+
+    svc, _, _, _ = service(tmp_path, {}, lives=[live("view1", 7, 11), live("other", 8, 22)])
+    svc.entrance._session = S
+    svc.entrance._sleep = _nosleep
+    svc.entrance.seat_only = {"view1"}
+    await svc.entrance.step()
+    # 視聴しているルームは、観客席に並ぶ current_user だけ (訪問のお知らせは本体のブラウザに任せる)。ほかはふつうに入室する
+    assert asked[0] == "/api/live/current_user?room_id=11"
+    assert asked[1:] == ["/r/other", "/api/live/live_info?room_id=22", "/api/live/current_user?room_id=22",
+                         "/api/room/greeting?room_id=22"]
+    assert svc.entrance.entered == {"view1": 7, "other": 8}
 
 
 async def test_room_list_from_repo_file_keeps_last_good_list(tmp_path):
