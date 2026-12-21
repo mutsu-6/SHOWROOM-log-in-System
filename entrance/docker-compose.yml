@@ -15,9 +15,14 @@ services:
       SHOWROOM_ENTRANCE_DIR: /data
       # 最初の 1 回だけ、本体のログイン状態・入室済みの記録・訪問者の印を写す (本体が同じサーバーに無ければ空のまま)
       SHOWROOM_ENTRANCE_SEED_DIR: /seed
+      # 行かないルームの一覧 (このフォルダの rooms.json。本体の自動の更新が GitHub から取り込むので、GitHub で直せば効く)。
+      # 別のサーバーに移した時は、.env の SHOWROOM_ENTRANCE_ROOMS_URL で GitHub から直接読む
+      SHOWROOM_ENTRANCE_ROOMS_FILE: /config/rooms.json
     volumes:
       - ./data:/data
       - ../data:/seed:ro
+      # フォルダごと (ファイルだけを渡すと、git が置き換えた新しいファイルが見えない)
+      - .:/config:ro
     # メモリが足りなくなった時、ブラウザ (本体) より後に止められるように。上限も小さく決める
     mem_limit: 160m
     oom_score_adj: -500
