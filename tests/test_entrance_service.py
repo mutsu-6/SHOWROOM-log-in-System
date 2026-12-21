@@ -1,4 +1,5 @@
 import ast
+import asyncio
 import json
 import subprocess
 import sys
@@ -265,3 +266,50 @@ def test_skip_follows_main_admin_settings(tmp_path):
     svc.refresh_skip()
     assert svc.entrance.skip == {"fromenv", "never"}
     assert es.main_skip(tmp_path / "none") == set()
+
+
+def test_room_list_from_repo_file_keeps_last_good_list(tmp_path):
+    f = tmp_path / "rooms.json"
+    f.write_text(json.dumps({"no_visit_rooms": ["https://www.showroom-live.com/r/never", "plain_key", "bad key!"]}))
+    svc, _, sent, now = service(tmp_path, {}, rooms_file=f, skip=["fromenv"], alert_url="https://hook")
+    svc.refresh_skip()
+    # URL でも、/r/ の後ろだけでもよい。形の違うものは使わない
+    assert svc.entrance.skip == {"fromenv", "never", "plain_key"}
+    # 壊れた時・読めない時は、前の一覧のまま入室を続ける
+    f.write_text("{oops")
+    now[0] += es.ROOMS_EVERY
+    svc.refresh_skip()
+    assert svc.entrance.skip == {"fromenv", "never", "plain_key"} and svc.room_list.error
+    # 起動し直しても、最後に読めた一覧を使う
+    assert es.RoomList(svc.s).rooms == {"never", "plain_key"}
+    # 長く読めない時は知らせる
+    now[0] += es.LIVES_ALERT
+    svc.entrance.lives_at = now[0]
+    asyncio.run(svc.alert_step())
+    assert any("行かないルームの一覧" in t for _, t in sent)
+    # 直したら次に読む時 (10 分ごと) に効く
+    f.write_text(json.dumps({"no_visit_rooms": []}))
+    now[0] += es.ROOMS_EVERY
+    svc.refresh_skip()
+    assert svc.entrance.skip == {"fromenv"} and svc.room_list.error is None
+
+
+def test_room_list_from_github_uses_token(tmp_path):
+    asked = []
+
+    def read(url, token):
+        asked.append((url, token))
+        return json.dumps({"no_visit_rooms": ["never"]})
+
+    s = settings(tmp_path, rooms_url="https://api.github.com/x", github_token="t")
+    rl = es.RoomList(s, read_url=read, clock=lambda: 0.0)
+    assert rl.refresh() == {"never"} and asked == [("https://api.github.com/x", "t")]
+    rl.refresh()
+    assert len(asked) == 1  # 10 分ごと
+
+
+def test_repo_rooms_file_is_valid():
+    # GitHub のサイトで直した時に形を崩したら、ここで分かる (崩れたままの版はサーバーに入らない)
+    raw = (ROOT / "entrance" / "rooms.json").read_text(encoding="utf-8")
+    rooms = json.loads(raw)["no_visit_rooms"]
+    assert len(es.parse_rooms(raw)) == len(set(rooms)), "ルームの書き方が違うものがあります"

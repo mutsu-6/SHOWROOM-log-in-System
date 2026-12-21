@@ -23,6 +23,7 @@ import http.cookiejar
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import sys
@@ -43,6 +44,10 @@ LOGIN_FILE = "entrance_login.json"  # この入室だけのログインの Cooki
 STATUS_FILE = "entrance_status.json"  # 動いている印
 SEED_STATE = "storage_state.json"  # 本体のログイン状態 (最初の 1 回だけ写す)
 MAIN_SETTINGS = "settings.json"  # 本体の管理画面で保存したルームの設定 (視聴するルーム・行かないルーム)
+ROOMS_FILE = "rooms.json"  # 行かないルームの一覧 (リポジトリの entrance/rooms.json。GitHub のサイトで直せる)
+ROOMS_CACHE = "rooms_cache.json"  # 最後に読めた一覧 (GitHub に届かない時に使う)
+ROOMS_EVERY = 600.0  # 一覧を読み直す間隔 (秒)
+ROOM_URL_RE = re.compile(r"showroom-live\.com/(?:r/)?([A-Za-z0-9_\-]+)/?(?:\?.*)?$")  # config.py と同じ
 MAIN_ALIVE = 3600.0  # 本体のログイン状態がこの秒数のうちに保存されていれば、本体が動いているとみなす (本体は 10 分ごとに保存する)
 ONLIVES_TIMEOUT = 30.0
 LOGIN_RETRY_FIRST = 1800.0  # ログインし直せなかった時、次に試すまでの秒数 (失敗が続くたびに倍)
@@ -72,6 +77,9 @@ class Settings:
     skip: list[str] = field(default_factory=list)
     seed_dir: Path | None = None
     alert_url: str | None = None
+    rooms_file: Path | None = None  # 行かないルームの一覧のファイル (同じサーバーのリポジトリ)
+    rooms_url: str | None = None  # 行かないルームの一覧の URL (GitHub の API。別のサーバーに移した時)
+    github_token: str | None = None  # rooms_url を読む鍵 (非公開のリポジトリの時。読むだけの権限)
 
     @property
     def can_login(self) -> bool:
@@ -97,6 +105,9 @@ class Settings:
             skip=[*_rooms(env.get("SHOWROOM_ENTRANCE_SKIP")), *_rooms(env.get("SHOWROOM_NO_VISIT_ROOMS"))],
             seed_dir=Path(seed) if seed else None,
             alert_url=env.get("SHOWROOM_ENTRANCE_ALERT_URL") or None,
+            rooms_file=Path(env["SHOWROOM_ENTRANCE_ROOMS_FILE"]) if env.get("SHOWROOM_ENTRANCE_ROOMS_FILE") else None,
+            rooms_url=env.get("SHOWROOM_ENTRANCE_ROOMS_URL") or None,
+            github_token=env.get("SHOWROOM_ENTRANCE_GITHUB_TOKEN") or None,
         )
 
 
@@ -276,6 +287,87 @@ def main_skip(seed_dir: Path | None, now: float | None = None) -> set[str]:
     return out
 
 
+def room_key(value: Any) -> str | None:
+    """ルームの URL でも room_url_key でも受け付ける。形が違うものは None。"""
+    text = str(value or "").strip()
+    m = ROOM_URL_RE.search(text)
+    if m:
+        text = m.group(1)
+    return text if re.fullmatch(r"[A-Za-z0-9_\-]+", text) else None
+
+
+def parse_rooms(raw: str) -> set[str]:
+    """行かないルームの一覧 ({"no_visit_rooms": [...]}) を読む。形が違えば ValueError。"""
+    data = json.loads(raw)
+    rooms = data.get("no_visit_rooms") if isinstance(data, dict) else None
+    if not isinstance(rooms, list):
+        raise ValueError("no_visit_rooms の一覧がありません")
+    return {k for k in (room_key(v) for v in rooms) if k}
+
+
+def read_rooms_url(url: str, token: str | None) -> str:
+    headers = {"User-Agent": "showroom-entrance", "Accept": "application/vnd.github.raw+json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=REQUEST_TIMEOUT) as resp:
+        return resp.read().decode("utf-8")
+
+
+class RoomList:
+    """行かないルームの一覧。ROOMS_EVERY ごとに読み直し、読めない時は最後に読めた一覧を使う (止まらないように)。"""
+
+    def __init__(self, settings: Settings, read_url: Callable[[str, str | None], str] = read_rooms_url,
+                 clock: Callable[[], float] = time.time):
+        self.s = settings
+        self._read_url = read_url
+        self._clock = clock
+        self._cache = settings.state_dir / ROOMS_CACHE
+        self.rooms: set[str] = self._load_cache()
+        self.read_at: float | None = None
+        self.error: str | None = None
+        self._next = 0.0
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.s.rooms_url or self.s.rooms_file)
+
+    def _load_cache(self) -> set[str]:
+        try:
+            return parse_rooms(self._cache.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return set()
+
+    def refresh(self) -> set[str]:
+        now = self._clock()
+        if not self.configured or now < self._next:
+            return self.rooms
+        self._next = now + ROOMS_EVERY
+        try:
+            if self.s.rooms_url:
+                raw = self._read_url(self.s.rooms_url, self.s.github_token)
+            else:
+                raw = self.s.rooms_file.read_text(encoding="utf-8")  # type: ignore[union-attr]
+            rooms = parse_rooms(raw)
+        except Exception as e:  # noqa: BLE001 - 読めなくても、前の一覧で入室を続ける
+            msg = str(e).splitlines()[0] if str(e) else type(e).__name__
+            if msg != self.error:
+                log.warning("行かないルームの一覧を読めません (前の %d 件のまま使います): %s", len(self.rooms), msg)
+            self.error = msg
+            return self.rooms
+        self.error, self.read_at = None, now
+        if rooms != self.rooms:
+            log.info("行かないルームの一覧: %d 件", len(rooms))
+            self.rooms = rooms
+            try:
+                self._cache.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self._cache.with_name(self._cache.name + ".tmp")
+                tmp.write_text(json.dumps({"no_visit_rooms": sorted(rooms)}), encoding="utf-8")
+                os.replace(tmp, self._cache)
+            except OSError as e:
+                log.warning("行かないルームの一覧を残せませんでした: %s", e)
+        return self.rooms
+
+
 class _Entrance(AllRoomsEntrance):
     """入室を 1 件済ませるたび・一覧を 1 回見るたびに、進んだ印 (beat) を付ける (見張り用)。"""
 
@@ -313,12 +405,13 @@ class EntranceService:
         self._recheck_at = 0.0
         self._fail_mark = (0, 0)
         self._problems: dict[str, float] = {}  # 知らせた困りごと → 最後に知らせた時刻
+        self.room_list = RoomList(settings, clock=clock)
         self.entrance = _Entrance(settings.interval, self._lives, self._cookies, skip=settings.skip,
                                   state_dir=settings.state_dir)
 
     def refresh_skip(self) -> None:
-        """入室しないルームを、.env の指定と本体の管理画面の設定から決め直す (管理画面で変えたら、次の一覧から効く)。"""
-        skip = set(self.s.skip) | main_skip(self.s.seed_dir, self._clock())
+        """入室しないルームを、.env の指定・行かないルームの一覧 (entrance/rooms.json)・本体の管理画面の設定から決め直す。"""
+        skip = set(self.s.skip) | self.room_list.refresh() | main_skip(self.s.seed_dir, self._clock())
         if skip != self.entrance.skip:
             log.info("入室しないルーム: %d 件", len(skip))
             self.entrance.skip = skip
@@ -397,7 +490,8 @@ class EntranceService:
                 "logged_in": self.login_state, "login_checked_at": self.login_checked_at, "login_at": self.login_at,
                 "login_error": self.login_error, "login_retry_at": self.login_retry_at,
                 "lives_at": e.lives_at, "lives": len(e.lives), "entered_live": len(e.entered),
-                "this_hour": dict(e.counts), "last_hour": e.last_hour, "problems": sorted(self._problems)}
+                "this_hour": dict(e.counts), "last_hour": e.last_hour, "problems": sorted(self._problems),
+                "skip": len(e.skip), "rooms_read_at": self.room_list.read_at, "rooms_error": self.room_list.error}
 
     def write_status(self) -> None:
         path = self.s.state_dir / STATUS_FILE
@@ -417,6 +511,9 @@ class EntranceService:
         since = e.lives_at if e.lives_at is not None else self.started_at
         if now - since >= LIVES_ALERT:
             out["配信中の一覧"] = f"全ルームの入室: 配信中の一覧を {int((now - since) // 60)} 分取れていません"
+        rl = self.room_list
+        if rl.configured and rl.error and now - (rl.read_at or self.started_at) >= LIVES_ALERT:
+            out["行かないルームの一覧"] = f"全ルームの入室: 行かないルームの一覧を読めていません (前の一覧のまま。{rl.error})"
         last = e.last_hour or {}
         if last.get("failed") and not last.get("entered"):
             out["入室"] = f"全ルームの入室: 前の 1 時間、入室が 1 件もできませんでした (失敗 {last['failed']} 件)"
