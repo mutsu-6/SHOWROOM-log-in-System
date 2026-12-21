@@ -1,5 +1,4 @@
 import ast
-import asyncio
 import json
 import subprocess
 import sys
@@ -268,7 +267,7 @@ def test_skip_follows_main_admin_settings(tmp_path):
     assert es.main_skip(tmp_path / "none") == set()
 
 
-def test_room_list_from_repo_file_keeps_last_good_list(tmp_path):
+async def test_room_list_from_repo_file_keeps_last_good_list(tmp_path):
     f = tmp_path / "rooms.json"
     f.write_text(json.dumps({"no_visit_rooms": ["https://www.showroom-live.com/r/never", "plain_key", "bad key!"]}))
     svc, _, sent, now = service(tmp_path, {}, rooms_file=f, skip=["fromenv"], alert_url="https://hook")
@@ -285,7 +284,7 @@ def test_room_list_from_repo_file_keeps_last_good_list(tmp_path):
     # 長く読めない時は知らせる
     now[0] += es.LIVES_ALERT
     svc.entrance.lives_at = now[0]
-    asyncio.run(svc.alert_step())
+    await svc.alert_step()
     assert any("行かないルームの一覧" in t for _, t in sent)
     # 直したら次に読む時 (10 分ごと) に効く
     f.write_text(json.dumps({"no_visit_rooms": []}))
