@@ -259,32 +259,27 @@ def seed(settings: Settings, account: Account) -> list[str]:
     return done
 
 
-def main_skip(seed_dir: Path | None, now: float | None = None) -> set[str]:
-    """本体の管理画面の設定から、入室しないルームを読む (同じサーバーにいる時だけ。読めなければ空)。
-
-    行かないルームは、いつも入れない。視聴するルームは、本体がブラウザで入っているので、本体が動いている間だけ入れない
-    (本体を止めたあとは、そのルームにも入室する)。"""
+def main_rooms(seed_dir: Path | None, now: float | None = None) -> tuple[set[str], set[str]]:
+    """本体の管理画面の設定から (行かないルーム, 本体がブラウザで視聴しているルーム) を読む。
+    同じサーバーにいる時だけ。読めなければ空。視聴しているルームは、本体が動いている間だけ返す。"""
     if seed_dir is None:
-        return set()
+        return set(), set()
     try:
         data = json.loads((seed_dir / MAIN_SETTINGS).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return set()
+        return set(), set()
     if not isinstance(data, dict):
-        return set()
+        return set(), set()
 
     def keys(name: str) -> set[str]:
         v = data.get(name)
         return {str(k).strip() for k in v if str(k).strip()} if isinstance(v, list) else set()
 
-    out = keys("no_visit_rooms")
     try:
         alive = (time.time() if now is None else now) - (seed_dir / SEED_STATE).stat().st_mtime <= MAIN_ALIVE
     except OSError:
         alive = False
-    if alive:
-        out |= keys("rooms")
-    return out
+    return keys("no_visit_rooms"), (keys("rooms") if alive else set())
 
 
 def room_key(value: Any) -> str | None:
@@ -369,12 +364,36 @@ class RoomList:
 
 
 class _Entrance(AllRoomsEntrance):
-    """入室を 1 件済ませるたび・一覧を 1 回見るたびに、進んだ印 (beat) を付ける (見張り用)。"""
+    """入室を 1 件済ませるたび・一覧を 1 回見るたびに、進んだ印 (beat) を付ける (見張り用)。
+
+    本体がブラウザで視聴しているルーム (seat_only) は、観客席に並ぶ current_user だけを呼ぶ。本体のブラウザは、
+    メモリが足りない時や重い時にページを開くのが十数分遅れることがある (2026-12-22 00:32 の配信で約 16 分)。
+    訪問のお知らせ (live_info・greeting) は、二重にならないよう本体のブラウザに任せる。"""
 
     def __init__(self, *args: Any, **kw: Any):
         super().__init__(*args, **kw)
         self.beat = time.monotonic()
         self.lives: list[RoomStatus] = []
+        self.seat_only: set[str] = set()
+
+    async def _enter(self, status: RoomStatus) -> bool:
+        if status.room_url_key not in self.seat_only:
+            return await super()._enter(status)
+        if status.room_id is None:
+            return False
+        try:
+            s = self._session(await self._cookies(), self._uuid)
+            raw = await asyncio.to_thread(s.get, f"/api/live/current_user?room_id={status.room_id}",
+                                          f"{BASE_URL}/r/{status.room_url_key}")
+            state = parse_login_state(json.loads(raw))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 - 次の一覧でもう一度試す
+            log.debug("%s の観客席に並べませんでした: %s", status.room_name, e)
+            return False
+        if state is not True:
+            log.debug("%s の観客席に並べませんでした (ログインしていない)", status.room_name)
+        return state is True
 
     async def _attempt(self, status: RoomStatus) -> None:
         await super()._attempt(status)
@@ -410,11 +429,16 @@ class EntranceService:
                                   state_dir=settings.state_dir)
 
     def refresh_skip(self) -> None:
-        """入室しないルームを、.env の指定・行かないルームの一覧 (entrance/rooms.json)・本体の管理画面の設定から決め直す。"""
-        skip = set(self.s.skip) | self.room_list.refresh() | main_skip(self.s.seed_dir, self._clock())
-        if skip != self.entrance.skip:
-            log.info("入室しないルーム: %d 件", len(skip))
-            self.entrance.skip = skip
+        """入室しないルームと、席だけ取るルームを決め直す。
+
+        入室しない: .env の指定・行かないルームの一覧 (entrance/rooms.json)・本体の管理画面の「行かない」。
+        席だけ取る: 本体がブラウザで視聴しているルーム (本体が動いている間。.env の指定にあっても席は取る)。"""
+        no_visit, viewed = main_rooms(self.s.seed_dir, self._clock())
+        skip = (set(self.s.skip) - viewed) | self.room_list.refresh() | no_visit
+        seat = viewed - skip
+        if skip != self.entrance.skip or seat != self.entrance.seat_only:
+            log.info("入室しないルーム: %d 件、席だけ取るルーム (本体が視聴): %d 件", len(skip), len(seat))
+            self.entrance.skip, self.entrance.seat_only = skip, seat
 
     async def _lives(self) -> list[RoomStatus]:
         lives = await asyncio.to_thread(self._fetch)
