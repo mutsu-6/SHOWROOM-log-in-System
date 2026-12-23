@@ -34,6 +34,7 @@ from .status import LOGIN_KEY, fetch, read_live_stats
 log = logging.getLogger("web")
 
 PAGE = Path(__file__).with_name("admin.html")
+BRIDGE_PAGE = Path(__file__).with_name("avatar_bridge.html")
 _page_cache: dict[str, Any] = {"key": None, "raw": b"", "gz": b""}
 _page_lock = threading.Lock()
 
@@ -578,6 +579,28 @@ class AdminHandler(BaseHTTPRequestHandler):
                 if not str(q.get("id", "")).strip().isdigit():
                     raise ValueError("ユーザー ID は数字で指定してください")
                 self._json({"user": lookup_user(q["id"])})
+            elif url.path == "/avatar_bridge":
+                self._send(200, BRIDGE_PAGE.read_bytes(), "text/html; charset=utf-8")
+            elif url.path.startswith("/avatar_bridge/image/") and url.path.endswith(".png"):
+                from .avatar_bridge import image_path
+
+                name = url.path[len("/avatar_bridge/image/"):-4]
+                if not name.isdigit():
+                    self._error(404, "見つかりません")
+                    return
+                path = image_path(self._state_dir(), int(name))
+                if not path.is_file():
+                    self._error(404, "見つかりません")
+                    return
+                self._send(200, path.read_bytes(), "image/png")
+            elif url.path == "/api/avatar_bridge":
+                from . import avatar_bridge
+
+                self._json(avatar_bridge.overview(self._state_dir(), self.keeper.cfg))
+            elif url.path == "/api/avatar_bridge/list":
+                from . import avatar_bridge
+
+                self._json(avatar_bridge.list_page(self._state_dir(), int(q.get("page") or 1), q.get("filter") or "all"))
             elif url.path == "/api/gift_plan":
                 from . import gift_plan
 

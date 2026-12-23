@@ -1,3 +1,4 @@
+from pathlib import Path
 import base64
 import json
 import threading
@@ -378,3 +379,31 @@ def test_status_cache_does_not_wait_for_a_slow_showroom():
     assert bad.get_many(["x"])["x"]["error"] == "timed out"
     bad.get_many(["x"])
     assert calls.count("x") == 1  # 失敗しても、ttl のあいだは問い合わせ直さない
+
+
+def test_avatar_bridge_page_and_api(admin, tmp_path):
+    keeper, base = admin
+    from showroom_keeper import avatar_bridge as ab
+
+    state = Path(keeper.cfg.state_file).parent
+    data = ab.empty_state()
+    data["owned"] = [11]
+    data["owned_total"] = 1
+    data["seen"] = {"11": {"seen_at": 1, "on_list": True}, "22": {"seen_at": 2, "on_list": False}}
+    ab.save(state, data)
+    ab.avatar_dir(state).mkdir(parents=True, exist_ok=True)
+    ab.image_path(state, 22).write_bytes(ab.PNG_MAGIC + b"\x00" * 8)
+
+    code, html = call(base + "/avatar_bridge")
+    assert code == 200 and "アバターのブリッジ" in html
+    code, body = call(base + "/api/avatar_bridge")
+    overview = json.loads(body)
+    assert code == 200 and overview["owned_total"] == 1 and overview["not_on_list"] == 1
+    code, body = call(base + "/api/avatar_bridge/list?filter=missing")
+    listing = json.loads(body)
+    assert code == 200 and [a["avatar_id"] for a in listing["avatars"]] == [22]
+    req = urllib.request.Request(base + "/avatar_bridge/image/22.png")
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        assert resp.status == 200 and resp.read().startswith(ab.PNG_MAGIC)
+    code, _ = call(base + "/avatar_bridge/image/99.png")
+    assert code == 404
