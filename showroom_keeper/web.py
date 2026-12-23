@@ -477,6 +477,20 @@ class AdminHandler(BaseHTTPRequestHandler):
                 if q.get("coverage") == "1":  # 月ごとの集まり具合 (数えるのに数秒かかるので、10 分使い回す)
                     out["coverage"] = research.coverage(self._state_dir())
                 self._json(out)
+            elif url.path == "/api/avatars":
+                from . import avatar_rescue, research
+
+                room_id = int(q["room_id"]) if str(q.get("room_id") or "").isdigit() else None
+                with research.Store(self._state_dir()) as store:
+                    self._json(avatar_rescue.listing(store, int(q.get("page") or 1), q.get("q", ""), room_id))
+            elif url.path.startswith("/avatars/"):
+                from . import avatar_rescue
+
+                data = avatar_rescue.read_saved(self._state_dir(), url.path.rsplit("/", 1)[-1])
+                if data is None:
+                    self._error(404, "保存した画像がありません")
+                else:
+                    self._send(200, data, "image/png", {"Cache-Control": "private, max-age=86400"})
             elif url.path == "/api/research/watch":
                 from . import research
 
@@ -605,7 +619,7 @@ class AdminHandler(BaseHTTPRequestHandler):
 
     def _research_progress(self) -> dict[str, Any]:
         """情報収集の進み具合 (分析は数え直さないので軽い。集めている間の画面の更新に使う)。"""
-        from . import archive, backup, research, sweep
+        from . import archive, avatar_rescue, backup, research, sweep
 
         cfg = self.keeper.cfg
         out = {"job": research.JOB.state(), "status": research.status(self._state_dir(), research.research_keys(cfg)),
@@ -620,6 +634,9 @@ class AdminHandler(BaseHTTPRequestHandler):
                     data["archive"] = archive.status(s)
                 _store_status.update(at=now, data=data)
             out["store"] = _store_status["data"]
+        if cfg.avatar_rescue and (Path(self._state_dir()) / "research.db").exists():
+            with research.Store(self._state_dir()) as s:
+                out["avatars"] = avatar_rescue.status(s, self._state_dir())
         return out
 
     # ------------------------------------------------------------ POST

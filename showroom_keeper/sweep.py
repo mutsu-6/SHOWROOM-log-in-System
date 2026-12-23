@@ -30,7 +30,7 @@ import traceback
 from pathlib import Path
 from typing import Any, Callable
 
-from . import heat, onlives, research, room_analysis, series
+from . import avatar_rescue, heat, onlives, research, room_analysis, series
 from .recorder import next_page_number
 from .status import JST
 from .research import ARCHIVE_HOLD, PENDING_RANKING, RANKING_RETRIES, SKIPPED_ROOM, Collector, anchor_order, is_missing
@@ -97,11 +97,14 @@ SHARE_WINDOW = 2000  # 割合を数える問い合わせの数 (これを超え�
 
 class Sweeper:
     def __init__(self, state_dir: Path, collector: Collector | None = None, scan: bool = True,
-                 clock: Callable[[], float] = time.time, ranking_share: float = RANKING_SHARE):
+                 clock: Callable[[], float] = time.time, ranking_share: float = RANKING_SHARE,
+                 avatar_rescue_on: bool = True, fetch_image: Callable[[str], bytes] | None = None):
         self.state_dir = Path(state_dir)
         self.c = collector or Collector(self.state_dir)
         self.c.hold_rankings()  # 貢献ランキングは、ためてからまとめて保存する (書く量を減らすため)
         self.ranking_share = min(max(float(ranking_share), 0.0), 0.95)
+        self.avatar_rescue_on = avatar_rescue_on
+        self.fetch_image = fetch_image
         self._used = {True: 0, False: 0}  # 最近の問い合わせの数 (True: 貢献ランキング、False: ほかの仕事)
         self.scan = scan
         self._clock = clock
@@ -113,6 +116,7 @@ class Sweeper:
         self._fan_history: list[Any] = []
         self._fans_closed: list[Any] = []
         self._profiles: list[Any] = []
+        self._avatars: list[Any] = []
         self._gift_daily_at = 0.0
         self._pages: list[Any] = []
         self._history_failures = 0
@@ -235,6 +239,8 @@ class Sweeper:
         others = [self._next_room, self._next_event_rooms, self._next_blocks, self._next_fans, self._next_event_history,
                   self._next_owner, self._next_event_page, self._next_notices, self._next_fans_history,
                   self._next_room_profile, self._next_fans_closed]
+        if self.avatar_rescue_on:
+            others.append(self._next_avatar)
         # 埋め終わるまでは順番に入れる。終わったあとは入れない (False を返して、ほかの仕事の回数をずらさない)
         if not self.store.meta("shown_points_done") or not self.store.meta("search_senders_done"):
             others.append(self._next_search_cache)
@@ -632,6 +638,10 @@ class Sweeper:
             st.upsert_rooms([{"room_id": rid, "key": p.get("room_url_key"), "name": p.get("room_name"),
                               "followers": p.get("follower_num"), "live_at": now if p.get("is_onlive") else None}],
                             "scan", now)
+            if self.avatar_rescue_on:
+                avatar_rescue.note_profile(st, rid, p, now)
+        elif self.avatar_rescue_on and p is None:
+            avatar_rescue.mark_checked(st, rid, now)
         st.set_meta("scan_next", rid + 1)
         return True
 
@@ -821,6 +831,16 @@ class Sweeper:
             self.store.conn.execute("UPDATE rooms SET profile_at=? WHERE room_id=?", (now, r["room_id"]))
             return True
         self.store.set_room_info(r["room_id"], p, now, datetime.fromtimestamp(now, JST).strftime("%Y%m"))
+        if self.avatar_rescue_on:
+            avatar_rescue.note_profile(self.store, r["room_id"], p, now)
+        return True
+
+    def _next_avatar(self, now: float) -> bool:
+        """オリジナルアバターの画像を 1 枚保存するか、まだ見ていないルームの一覧を 1 件読む。"""
+        doing = avatar_rescue.step(self.store, self.state_dir, self.c.get, now, fetch=self.fetch_image)
+        if not doing:
+            return False
+        self.doing = doing
         return True
 
     def _next_fans_history(self, now: float) -> bool:
@@ -896,11 +916,12 @@ class Sweeper:
 SWEEPER: Sweeper | None = None
 
 
-def start(state_dir: Path, scan: bool = True, ranking_share: float = RANKING_SHARE) -> Sweeper:
+def start(state_dir: Path, scan: bool = True, ranking_share: float = RANKING_SHARE,
+          avatar_rescue_on: bool = True) -> Sweeper:
     """全ルームの収集を別のスレッドで始める (2 回目からは動いているものを返す)。"""
     global SWEEPER
     if SWEEPER is None or not SWEEPER.running:
-        SWEEPER = Sweeper(state_dir, scan=scan, ranking_share=ranking_share)
+        SWEEPER = Sweeper(state_dir, scan=scan, ranking_share=ranking_share, avatar_rescue_on=avatar_rescue_on)
         threading.Thread(target=SWEEPER.run_forever, daemon=True, name="sweep").start()
     return SWEEPER
 
