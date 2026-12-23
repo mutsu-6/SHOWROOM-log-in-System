@@ -274,6 +274,9 @@ details.more > summary { cursor: pointer; color: var(--muted); font-size: 13px; 
   background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 10px; transition: .2s; max-width: calc(100% - 32px); z-index: 10; }
 #toast.show { opacity: 1; transform: translateX(-50%); }
 .hint { color: var(--muted); font-size: 12px; margin-top: 6px; }
+.avatar-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.avatar-grid img { width: 60px; height: 60px; border-radius: 8px; background: var(--panel2); image-rendering: pixelated; }
+.avatar-room { margin: 0 0 18px; }
 @media (max-width: 560px) {
   .metrics { grid-template-columns: repeat(2, 1fr); }
   .badges { margin-left: 0; width: 100%; }
@@ -560,6 +563,7 @@ td a.name-link, td a { word-break: break-word; }
       <a href="#rooms" data-sub="list">ギフターの分かったルーム</a>
       <a href="#rooms/profile" data-sub="profile">タイプ・勢い・戦術</a>
       <a href="#rooms/heat" data-sub="heat">ヒートマップ</a>
+      <a href="#rooms/avatars" data-sub="avatars">オリジナルアバター</a>
     </nav>
     <div id="rm-body"></div>
   </section>
@@ -1935,6 +1939,12 @@ function sweepStatus(d) {
     <div class="hint">${w.running ? `集めています: ${esc(w.doing || "")}${w.last_step_at ? ` (最後に仕事を終えたのは ${ago(w.last_step_at)})` : ""}` : "止まっています"} ・ 問い合わせ ${pace} ・ 過去のイベント ${hist}${oldest}${anchor} ・ ルーム番号の調べ ${scan}
       ・ 30 日以内に配信 ${num(s.live_rooms)} ルーム ・ 保存先 ${num(s.db_mb)} MB${w.last_error ? `<br>前回の失敗: ${esc(w.last_error)}` : ""}${archiveStatus(d)}</div>`;
 }
+function avatarStatus(d) {
+  const a = d.avatars;
+  if (!a) return "";
+  const mb = ((a.bytes || 0) / 1e6).toFixed(1);
+  return `オリジナルアバター: 画像 ${num(a.saved)} 枚を保存 (${mb} MB) ・ 見つけた画像 ${num(a.found)} 枚 ・ 見たルーム ${num(a.rooms)}${a.waiting ? ` ・ まだ保存していない画像 ${num(a.waiting)} 枚` : ""}${a.disk_low ? " ・ <b>ディスクの空きが少ないので、画像の保存を止めています</b>" : ""} ・ <a href="#rooms/avatars">保存した画像を見る</a>`;
+}
 function archiveStatus(d) {
   const w = d.archive || {}, a = (d.store || {}).archive;
   if (!w.enabled || !a) return "";
@@ -3187,15 +3197,16 @@ $("#gp").addEventListener("click", async (ev) => {
 
 /* ------------------------------------------------------------ ルーム (一覧) */
 async function showRooms(sub) {
-  sub = ["profile", "heat"].includes(sub) ? sub : "list";
+  sub = ["profile", "heat", "avatars"].includes(sub) ? sub : "list";
   setSub("#rm-tabs", sub);
   if (sub === "profile") return showRoomProfiles();
   if (sub === "heat") return showHeat("rooms", $("#rm-body"));
+  if (sub === "avatars") return showAvatars();
   const box = $("#rm-body");
   if (!research.data) box.innerHTML = loadingHtml("集計しています…");
   let d;
   try { d = research.data || await loadAnalysis(); } catch (e) { box.innerHTML = errorHtml(e); return; }
-  if (page.name !== "rooms" || page.arg === "profile" || page.arg === "heat") return;
+  if (page.name !== "rooms" || page.arg === "profile" || page.arg === "heat" || page.arg === "avatars") return;
   if (noResearch(d)) { box.innerHTML = NO_RESEARCH; return; }
   const pct = (x) => `${(x * 100).toFixed(1)}%`;
   let html = `<div class="summary">${stat(num(d.room_count), "ギフターの分かったルーム")}${stat(num(d.gifter_count), "分かったギフター (人)")}</div>${SCOPE_NOTE}`;
@@ -3225,6 +3236,39 @@ async function showRooms(sub) {
   }
   box.innerHTML = html;
 }
+async function showAvatars() {
+  const box = $("#rm-body");
+  const q = new URLSearchParams((location.hash.split("?")[1] || "")).get("q") || "";
+  const pageNo = Number(new URLSearchParams((location.hash.split("?")[1] || "")).get("page") || 1) || 1;
+  box.innerHTML = loadingHtml("保存した画像を読んでいます…");
+  let d;
+  try { d = await api(`/api/avatars?page=${pageNo}&q=${encodeURIComponent(q)}`); } catch (e) { box.innerHTML = errorHtml(e); return; }
+  if (page.name !== "rooms" || page.arg !== "avatars") return;
+  const rooms = d.rooms || [];
+  const search = `<form class="row" id="av-search" style="margin:0 0 12px"><input name="q" value="${esc(q)}" placeholder="ルームの名前か URL キー" style="flex:1"><button class="btn small" type="submit">探す</button></form>`;
+  if (!rooms.length) {
+    box.innerHTML = `${search}<div class="empty">まだ保存したオリジナルアバターはありません。全ルームの収集が動いていると、配信していないルームからも、プロフィールに残っている画像を少しずつ保存します。ギフトは送りません。</div>`;
+  } else {
+    box.innerHTML = `${search}<div class="hint" style="margin-top:0">配信していないルームの分も含めて、${num(d.total)} ルームの画像を保存しています。SHOWROOM から消えても、ここに残ります。</div>`
+      + rooms.map((r) => `<div class="avatar-room"><div><a href="#room/${esc(r.key || r.room_id)}"><b>${esc(r.name || r.key || r.room_id)}</b></a> <span class="uid">${num((r.avatars || []).length)} 枚</span></div>
+        <div class="avatar-grid">${(r.avatars || []).map((a) => `<img src="${esc(a.src)}" alt="" width="60" height="60" loading="lazy">`).join("")}</div></div>`).join("")
+      + (d.pages > 1 ? `<div class="row"><button class="btn small" type="button" data-av-page="${pageNo - 1}" ${pageNo <= 1 ? "disabled" : ""}>前</button>
+        <span class="uid">${num(pageNo)} / ${num(d.pages)}</span>
+        <button class="btn small" type="button" data-av-page="${pageNo + 1}" ${pageNo >= d.pages ? "disabled" : ""}>次</button></div>` : "");
+  }
+  const form = $("#av-search");
+  if (form) form.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const word = new FormData(form).get("q") || "";
+    go(`#rooms/avatars?q=${encodeURIComponent(word)}`);
+  });
+}
+document.addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-av-page]");
+  if (!b || b.disabled) return;
+  const q = new URLSearchParams((location.hash.split("?")[1] || "")).get("q") || "";
+  go(`#rooms/avatars?page=${b.dataset.avPage}${q ? `&q=${encodeURIComponent(q)}` : ""}`);
+});
 
 /* ------------------------------------------------------------ ヒートマップ (ルーム・ギフター) */
 // 四角の大きさ = 今の期間のポイント (落ちた人・ルームは前の期間の値)、色 = 前の期間からの増え減り。箱 = 配信ジャンル (かタイプ) / 最推しのルーム
@@ -3958,6 +4002,17 @@ function roomProfileTiles(p) {
     + tile("SHOWグレード", esc(p.grade || "—"), [style, p.official ? "公式" : "フリー", p.group_type && p.group_type !== "Not set" ? esc(p.group_type) : ""].filter(Boolean).join("・"))
     + tile("まいにち配信", p.continuous_days == null ? "—" : `${num(p.continuous_days)} <small>日</small>`, p.prev_score != null ? `前の週のスコア ${num(p.prev_score)}` : "");
 }
+async function loadRoomAvatars(roomId) {
+  const box = $("#rp-avatars");
+  if (!box || !roomId) return;
+  try {
+    const d = await api(`/api/avatars?room_id=${encodeURIComponent(roomId)}`);
+    if (!$("#rp-avatars")) return;
+    const list = d.avatars || [];
+    box.innerHTML = list.length ? `<h3>保存したオリジナルアバター</h3><div class="hint" style="margin-top:0">配信していないあいだも、残っている画像を保存しています。</div>
+      <div class="avatar-grid">${list.map((a) => `<img src="${esc(a.src)}" alt="" width="60" height="60" loading="lazy">`).join("")}</div>` : "";
+  } catch (e) { box.innerHTML = ""; }
+}
 async function showRoom(key) {
   const box = $("#rp");
   box.innerHTML = loadingHtml();
@@ -3984,6 +4039,7 @@ async function showRoom(key) {
       ${tile("イベントで得たポイント", st.points ? `${shortNum(st.points)} <small>pt</small>` : "—", st.best ? `最高 ${num(st.best)} 位` : "")}
       ${roomProfileTiles(d.profile)}
     </div>${SCOPE_NOTE}
+    <div id="rp-avatars"></div>
     <div id="rp-dash"></div><div id="rp-chart"></div><div id="rp-followers"></div><div id="rp-power"></div>${liveHabitsHtml(d.live_habits)}${congestionHtml(d.congestion, d.live_habits)}${effortHtml(d.effort)}${roomAnalysisHtml(d)}`;
   html += `<div class="cols">
     <div><h3>累計ランキング <small class="muted">上位 30 人</small></h3>${dataTable("rp-cum", [
@@ -4020,6 +4076,7 @@ async function showRoom(key) {
   renderFollowerTrend(d.followers_daily || []);
   loadRoomDash(d.key);
   loadRoomPower(d.room_id, d.key);
+  loadRoomAvatars(d.room_id);
   // イベントごとのポイント (終わったイベント、古い順に 60 件)。1 位は赤
   const done = d.events.filter((e) => e.end && e.state === "ended" && e.point).sort((a, b) => a.end - b.end).slice(-60);
   const chart = $("#rp-chart");
@@ -4797,7 +4854,8 @@ function renderCollect(d) {
   $("#r-collect").disabled = j.running || !d.status.length;
   $("#r-status").innerHTML = d.status.length ? `<div class="chips" style="margin-top:8px">${d.status.map((r) => `<a class="chip" href="#room/${encodeURIComponent(r.key)}" title="${esc(r.key)}">
       ${esc(r.name)}　${r.at ? `累計 ${num(r.cumulative)} 人・イベント ${num(r.events)} 件・ランキング ${num(r.rankings)} 件 (${tm(r.at, true).slice(0, 11)})` : "まだ集めていません"}</a>`).join("")}</div>` : "調べるルームは設定されていません (「設定」で追加できます)。";
-  $("#r-sweep").innerHTML = sweepStatus(d) || `<div class="hint">全ルームの収集は有効になっていません (SHOWROOM_RESEARCH_ALL)。</div>`;
+  $("#r-sweep").innerHTML = (sweepStatus(d) || `<div class="hint">全ルームの収集は有効になっていません (SHOWROOM_RESEARCH_ALL)。</div>`)
+    + (avatarStatus(d) ? `<div class="hint">${avatarStatus(d)}</div>` : "");
   const b = d.backup, t = d.throttle || {};
   const pauses = (t.pause_log || []).slice(0, 5).map((p) => `${tm(p.at, true).slice(0, 11)} から ${durationText(p.seconds)} (${esc(p.why)}・続けて ${p.count} 回目)`);
   const backupMiss = b && !b.ok && String(b.reason || "").includes("作れなかった");

@@ -253,6 +253,17 @@ CREATE TABLE IF NOT EXISTS event_series (
 CREATE INDEX IF NOT EXISTS event_series_series ON event_series(series_id) WHERE series_id IS NOT NULL;
 -- 管理画面で手でつないだ・外したイベント (series_id が NULL なら外した)。自動では変えない
 CREATE TABLE IF NOT EXISTS event_series_manual (event_id INTEGER PRIMARY KEY, series_id INTEGER, at REAL);
+-- ルームのオリジナルアバターの画像。配信していなくてもプロフィールに残っているあいだに保存する。
+-- 一覧から消えても、保存した画像は消さない (あとからルームが無くなっても見られるように)
+CREATE TABLE IF NOT EXISTS room_avatars (
+    room_id INTEGER, avatar_id INTEGER, url TEXT, saved_at REAL, bytes INTEGER, sha256 TEXT,
+    missing INTEGER, retry_at REAL, seen_at REAL, PRIMARY KEY (room_id, avatar_id)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS room_avatars_todo ON room_avatars(room_id, avatar_id)
+    WHERE saved_at IS NULL AND missing IS NULL AND retry_at IS NULL;
+CREATE INDEX IF NOT EXISTS room_avatars_retry ON room_avatars(retry_at, room_id, avatar_id)
+    WHERE saved_at IS NULL AND missing IS NULL AND retry_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS room_avatars_saved ON room_avatars(room_id) WHERE saved_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS room_avatars_avatar ON room_avatars(avatar_id);
 """
 
 MONTH_SQL = "strftime('%Y-%m', e.end + 9 * 3600, 'unixepoch')"  # イベントが終わった月 (日本時間)
@@ -371,7 +382,7 @@ class Store:
                                    ("room_profile", "momentum_label TEXT"), ("room_profile", "momentum_people REAL"),
                                    ("room_profile", "momentum_detail TEXT"), ("events", "thinned_at REAL"),
                                    ("room_event_style", "swaps INTEGER"), ("room_event_style", "early_gap REAL"),
-                                   ("room_event_style", "rival_slow REAL"), ("rooms", "fans_at REAL"), ("room_fans", "closed_at REAL"), ("room_fans", "shaky INTEGER"), ("rooms", "fans_back TEXT"), ("rooms", "profile_at REAL"), ("room_lives", "genre TEXT"),
+                                   ("room_event_style", "rival_slow REAL"), ("rooms", "fans_at REAL"), ("room_fans", "closed_at REAL"), ("room_fans", "shaky INTEGER"), ("rooms", "fans_back TEXT"), ("rooms", "profile_at REAL"), ("rooms", "avatar_at REAL"), ("room_lives", "genre TEXT"),
                                    ("user_rooms", "room_key TEXT"), ("event_series", "parents TEXT"),
                                    ("event_series", "route TEXT"), ("event_series", "brand TEXT"),
                                    ("gift_senders", "points INTEGER DEFAULT 0"), ("gift_senders", "free_points INTEGER DEFAULT 0"),
@@ -425,6 +436,10 @@ class Store:
                                      WHERE progress_at IS NOT NULL AND end IS NOT NULL AND style_at IS NULL""")
                 self.conn.execute("""CREATE INDEX IF NOT EXISTS events_thin_todo ON events(end)
                                      WHERE style_at IS NOT NULL AND thinned_at IS NULL""")
+                # オリジナルアバターをまだ見ていないルーム (収集の仕事のたびに探す)
+                self.conn.execute("""CREATE INDEX IF NOT EXISTS rooms_avatar_todo ON rooms(room_id)
+                                     WHERE avatar_at IS NULL""")
+                self.conn.execute("CREATE INDEX IF NOT EXISTS rooms_avatar_at ON rooms(avatar_at)")
                 # ルームと時刻で引く索引に、読む欄 (gift_id・num・user_id) も入れて、表を引き直さずに読む
                 # (大口のギフト・期間を決めたギフターの一覧が、直近の分を 1 件ずつ表に探しに行き、サーバーで 13 秒・55 秒かかっていた。
                 # 2026-10-21 に Cursor が測った)。人で引く索引も同じ (ギフターのページ)。表が空の時はここで作る。

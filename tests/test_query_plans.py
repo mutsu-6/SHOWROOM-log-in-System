@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from showroom_keeper import event_chart, explore, heat, once, live_contrib, research, research_store, room_analysis as ra, series, sweep
+from showroom_keeper import avatar_rescue, event_chart, explore, heat, once, live_contrib, research, research_store, room_analysis as ra, series, sweep
 from showroom_keeper.research_store import Store
 
 NOW = time.time()
@@ -21,11 +21,14 @@ DAY = 86400
 # ルームの一覧で絞り込み・並べ替えのために全部読むので入れない
 BIG = {"contributions", "event_progress", "user_room", "cumulative_history", "room_events", "user_month", "cumulative",
        "user_names", "users", "archive_contributions", "room_daily", "room_event_style", "active_fans", "user_rooms", "room_lives",
-       "gift_senders", "gift_events", "event_rounds", "gifter_status", "gifter_status_next", "room_point_12h"}
+       "gift_senders", "gift_events", "event_rounds", "gifter_status", "gifter_status_next", "room_point_12h",
+       "room_avatars"}
 # わざと全部読むもの: (読み方の一部, SQL の一部, 理由)
 ALLOWED = [
     ("SCAN room_daily", "DELETE FROM room_daily WHERE day <", "古い日の分を消す。1 日 1 回だけ"),
     ("USING COVERING INDEX room_events_todo", "WHERE re.final=0", "取っていない分だけの索引を読む (取り終えた分・ポイント 0 の分は読まない)"),
+    ("USING INDEX room_avatars_todo", "FROM room_avatars", "まだ保存していないオリジナルアバターだけの索引を読む"),
+    ("USING INDEX room_avatars_retry", "FROM room_avatars", "あとで取り直すオリジナルアバターだけの索引を読む"),
     ("SCAN gift_senders", "first_at, last_at, name, unknown FROM gift_senders",
      "ギフターの一覧・分析で、記録したギフトの全員の合計を 1 回読む (サーバーで 8 万行・8MB。前は記録のファイル全部 66MB を読み直していた)"),
     ("SCAN gift_senders", "INSERT OR REPLACE INTO gift_room_totals",
@@ -202,6 +205,8 @@ def test_sweep_jobs_do_not_read_whole_tables(traced):
         sw._next_fans_history(NOW)
         sw._next_room_profile(NOW)
         sw._next_fans_closed(NOW)
+        sw._next_avatar(NOW)
+        avatar_rescue.status(sw.store, d)
         c.close()
     check(traced, run)
 
