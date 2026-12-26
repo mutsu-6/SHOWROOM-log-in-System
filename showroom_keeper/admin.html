@@ -696,6 +696,7 @@ td a.name-link, td a { word-break: break-word; }
       <div class="hint" id="r-job"></div>
       <div id="r-status" class="hint"></div>
       <div id="r-sweep"></div>
+      <div class="hint" id="r-avatar-bridge"></div>
       <div class="hint" id="r-backup"></div>
       <div class="hint" id="r-version"></div>
     </div>
@@ -4771,6 +4772,12 @@ async function showCollect() {
     const d = await api("/api/research/status?coverage=1");
     if (page.name !== "collect") return;
     renderCollect(d);
+    try {
+      const b = await api("/api/avatar_bridge");
+      $("#r-avatar-bridge").innerHTML = b.enabled
+        ? `アバターのブリッジ: SHOWROOM の一覧 ${num(b.owned_total)} ・ 見つけた画像 ${num(b.seen)} ・ 一覧にない ${num(b.not_on_list)} ・ <a href="/avatar_bridge">一覧を見る</a>`
+        : `アバターのブリッジは止まっています (SHOWROOM_AVATAR_BRIDGE)。<a href="/avatar_bridge">一覧を見る</a>`;
+    } catch (e) { $("#r-avatar-bridge").textContent = ""; }
   } catch (e) { $("#r-sweep").innerHTML = errorHtml(e); }
   collectTimer = setTimeout(() => { if (page.name === "collect" && !document.hidden) showCollect(); }, 15000);
 }

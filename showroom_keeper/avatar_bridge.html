@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>アバターのブリッジ</title>
+<style>
+  :root { color-scheme: light; --bg:#f6f4ef; --card:#fff; --ink:#1d1b16; --muted:#6b655b; --line:#e4ddd0; --accent:#b45309; --ok:#166534; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 15px/1.5 sans-serif; background:var(--bg); color:var(--ink); }
+  header, main { max-width: 980px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 22px; margin: 0 0 8px; }
+  p { margin: 0 0 12px; color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .tile { min-width: 120px; }
+  .tile b { display:block; font-size: 22px; }
+  button { border:1px solid var(--line); background:#fff; border-radius: 8px; padding: 6px 10px; cursor:pointer; }
+  button.on { border-color: var(--accent); color: var(--accent); }
+  .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 10px; }
+  .item { background:#fff; border:1px solid var(--line); border-radius: 10px; padding: 8px; text-align:center; }
+  .item img { width: 64px; height: 64px; object-fit: contain; background:#f3f0ea; }
+  .tag { display:inline-block; font-size: 12px; padding: 1px 6px; border-radius: 999px; background:#eee; }
+  .tag.ok { background:#dcfce7; color: var(--ok); }
+  .tag.miss { background:#ffedd5; color: var(--accent); }
+  .hint { color: var(--muted); font-size: 13px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>アバターのブリッジ</h1>
+  <p>配信中のルームへ無料ギフトを送り、SHOWROOM の持ち物一覧へ入れます。配信していないルームの画像は、手元の一覧に残します。</p>
+  <p><a href="/">管理画面へ戻る</a></p>
+</header>
+<main>
+  <div class="card" id="status">読み込み中…</div>
+  <div class="card">
+    <div class="row" style="margin-bottom:10px">
+      <button type="button" data-filter="all" class="on">すべて</button>
+      <button type="button" data-filter="owned">一覧にある</button>
+      <button type="button" data-filter="missing">一覧にない</button>
+      <span class="hint" id="pageinfo"></span>
+    </div>
+    <div class="grid" id="grid"></div>
+    <div class="row" style="margin-top:10px">
+      <button type="button" id="prev">前へ</button>
+      <button type="button" id="next">次へ</button>
+    </div>
+  </div>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+let filter = "all", page = 1;
+async function api(path) {
+  const r = await fetch(path, { credentials: "same-origin" });
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.message || r.status);
+  return d;
+}
+function tile(label, value) {
+  return `<div class="tile"><span class="hint">${label}</span><b>${value}</b></div>`;
+}
+async function loadStatus() {
+  const d = await api("/api/avatar_bridge");
+  const mode = !d.enabled ? "止まっています (SHOWROOM_AVATAR_BRIDGE=on で動きます)"
+    : d.send ? "動いています。配信中のルームへ無料ギフトを送ります"
+    : "動いています。gift_send が off なので、ギフトは練習だけです";
+  $("#status").innerHTML = `<div class="row">
+    ${tile("SHOWROOM の一覧", d.owned_total)}
+    ${tile("見つけた画像", d.seen)}
+    ${tile("一覧にある", d.on_list)}
+    ${tile("一覧にない", d.not_on_list)}
+    ${tile("手元の画像", d.images)}
+    ${tile("星の残り", d.stars)}
+  </div>
+  <p class="hint" style="margin:10px 0 0">${mode}。この 1 時間の送信 ${d.gifts_hour} / ${d.hourly_limit}。星は ${d.keep_stars} 個残します。${d.doing ? " 今: " + d.doing : ""}${d.last_error ? " 直前の問題: " + d.last_error : ""}</p>`;
+}
+async function loadList() {
+  const d = await api(`/api/avatar_bridge/list?page=${page}&filter=${encodeURIComponent(filter)}`);
+  $("#pageinfo").textContent = `${d.total} 件中 ${d.page} / ${d.last_page} ページ`;
+  $("#grid").innerHTML = d.avatars.map((a) => {
+    const src = a.has_image ? `/avatar_bridge/image/${a.avatar_id}.png` : `https://static.showroom-live.com/image/avatar/${a.avatar_id}.png`;
+    const tag = a.on_list ? `<span class="tag ok">一覧にある</span>` : `<span class="tag miss">一覧にない</span>`;
+    return `<div class="item"><img src="${src}" alt=""><div>${tag}</div></div>`;
+  }).join("") || `<div class="hint">まだありません。</div>`;
+  $("#prev").disabled = d.page <= 1;
+  $("#next").disabled = d.page >= d.last_page;
+}
+async function refresh() {
+  try { await loadStatus(); await loadList(); }
+  catch (e) { $("#status").textContent = e.message; }
+}
+document.querySelectorAll("[data-filter]").forEach((b) => b.addEventListener("click", () => {
+  filter = b.dataset.filter; page = 1;
+  document.querySelectorAll("[data-filter]").forEach((x) => x.classList.toggle("on", x === b));
+  refresh();
+}));
+$("#prev").addEventListener("click", () => { page = Math.max(1, page - 1); refresh(); });
+$("#next").addEventListener("click", () => { page += 1; refresh(); });
+refresh();
+setInterval(refresh, 15000);
+</script>
+</body>
+</html>
