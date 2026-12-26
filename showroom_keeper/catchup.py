@@ -73,7 +73,7 @@ def _run(state_dir: Path, mark: bool = True) -> None:
             # 記録のファイルの 2 日より前の分を xz にしまう (別のスレッドで少しずつ)
             packed.soon([gifts.gift_dir(state_dir), live_events.event_dir(state_dir),
                          stage_ranks.rank_dir(state_dir)], memory.holding)
-            comment_counts.pack_saved(state_dir)
+            comment_counts.pack_saved(state_dir, memory.holding)
     except Exception as e:  # noqa: BLE001
         log.debug("新しい分を足せませんでした: %s", e)
     finally:

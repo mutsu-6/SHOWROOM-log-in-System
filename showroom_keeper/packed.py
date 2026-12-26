@@ -436,7 +436,7 @@ def start(state_dir: Path) -> None:
                 soon([gifts.gift_dir(state_dir), live_events.event_dir(state_dir),
                       stage_ranks.rank_dir(state_dir)], memory.holding)
                 if not memory.holding():
-                    comment_counts.pack_saved(state_dir)
+                    comment_counts.pack_saved(state_dir, memory.holding)
             except Exception as e:  # noqa: BLE001 - しまう仕事の失敗で keeper を止めない
                 log.warning("記録のファイルの古い分をしまう仕事が進みませんでした: %s", e)
             time.sleep(GAP)
