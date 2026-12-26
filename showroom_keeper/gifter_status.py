@@ -10,7 +10,8 @@
 - 経歴: 実績・経験値とレベル・キャリア・掛け持ちの広さ
 - 相性: 大会での強さ
 - 状態異常: 上り調子・安定・温存中・枯渇・離脱・疲労・新顔
-- 総合力 = 今の強さ: 直近 12 か月の月の量を、古いほど軽く足す (1 か月で重み半分)。全体の順位と S〜D のランク
+- 総合力 = 先月の量 (式 4)。全体の順位と S〜D のランク。月の 15 日からは今月のペース (今月ここまでを月の終わりまで伸ばした量) も出す
+- 古いほど軽く足す量 = 直近 12 か月の月の量を、古いほど軽く足す (1 か月で重み半分。式 3 の総合力。くらべるために残す)
 - 出てきた時の量 = min(火力, 残弾) × 状態の係数 × 腕の係数 (前の総合力。ルームでの戦力はこれから)
 - ルームとの関係 (いちばん多く送ったルームから ROOMS ルーム): 忠誠心・付き合いの種類・出動率・士気・友好度・実績・ルームでの戦力とクラス
 
@@ -43,9 +44,13 @@ from .status import JST
 log = logging.getLogger(__name__)
 
 VERSION = 1  # 作る中身を変えたら上げる (読む形が変わる時。作り直し終えるまで、前の版の人は出ない)
-FORMULA = 3  # 式の版。上げても前の分は消さず、毎日の作り直しが全員分終わった時に、全員そろって入れ替わる
+FORMULA = 4  # 式の版。上げても前の分は消さず、毎日の作り直しが全員分終わった時に、全員そろって入れ替わる
 # 作り直しの途中の人は gifter_status_next に書き、回し終えた時に一覧・順位・ランクの区切りを一度に入れ替える
 # (途中で入れ替えると、新しい式の人と前の式の人で順位が混ざる。再設計の決定案 W・Codex の確認 #127)。
+# 4 (2026-12-26): 総合力 (並び・ランク) を「先月の量」に替えた。写しの採点 (2026-11-13、check 7〜9 月) で、月の初めの
+#   「その月の残りの合計の並び」は先月の量 81%・古いほど軽く足す量 79%、次の 30 日の並びは 78〜80% 対 76〜78%。
+#   月の 15 日からは「今月のペース」(pace) を横に出す (同じ採点の 15 日の時点で 83%、先月の量は 81%)。
+#   古いほど軽く足す量は decay12 として残す。利用者が 12-26 に提案 (先月の量の順・月の後半は今月のペースを並べる) を「良い」と決めた
 # 3 (2026-12-12): 総合力 (並び・ランク) を「直近 12 か月の月の量を、古いほど軽く足す (1 か月で重み半分)」に替えた。
 #   写しの採点 (2026-11-13、2,000 人・6 か月) で並びの当たりが 56% → 78% (先月の量 80% とほぼ同じ)。前の式の値は
 #   「出てきた時の量」(ready_amount) として残す。利用者が 12-07 の週の報告の提案を「全て進めよ」と決めた
@@ -75,7 +80,8 @@ GRADES = ((0.01, "S"), (0.05, "A"), (0.20, "B"), (0.50, "C"))  # 総合力の上
 # 不明の 0.5 は確かめていない仮の値 (参加する見込みではない。当たり方は本番の外で確かめる。決定案の 12・Codex の確認 #127)
 STATE_FACTOR = {"枯渇": 0.2, "離脱": 0.0, "上り調子": 1.1, "不明": 0.5}
 FATIGUE_FACTOR = 0.6  # 疲労している時に「出てきた時の量」に掛ける
-DECAY_HALF_MONTHS = 1  # 総合力: 月の量の重みが半分になる月数 (backtest.py の decay_h1 と同じ)
+DECAY_HALF_MONTHS = 1  # 古いほど軽く足す量 (式 3 の総合力): 月の量の重みが半分になる月数 (backtest.py の decay_h1 と同じ)
+PACE_FROM_DAY = 15  # 今月のペース (今月ここまでを月の終わりまで伸ばした量) を出し始める日 (JST)
 # 火力の大きさの目安 (1 手 300 万 = 10 万 SG × 10 連。`docs/戦術メモ.md` の 2)
 SCALE = ((3_000_000, "300 万級"), (1_000_000, "100 万級"), (300_000, "30 万級"), (100_000, "10 万級"))
 # 1〜100 の評価を出す項目 (多いほど上。low は少ないほど上)
@@ -289,8 +295,18 @@ def compute(s: Any, uid: int, now: float, edges: dict[int, int] | None = None,
     factor = STATE_FACTOR.get(state, 1.0) * (FATIGUE_FACTOR if "疲労" in marks else 1.0)
     skill = 0.8 + 0.4 * intel if intel is not None else 1.0
     ready_amount = round(ready * factor * skill)
-    # 総合力 (並び・ランク) = 今の強さ: 直近 12 か月の月の量を、古いほど軽く足す (集め終わっていない月は入れない)
-    overall = round(sum(v * 0.5 ** ((MONTHS - 1 - i) / DECAY_HALF_MONTHS) for i, v in enumerate(months) if v))
+    # 古いほど軽く足す量 (式 3 の総合力。並びには使わず、くらべるために残す)
+    decay12 = round(sum(v * 0.5 ** ((MONTHS - 1 - i) / DECAY_HALF_MONTHS) for i, v in enumerate(months) if v))
+    # 総合力 (並び・ランク) = 先月の量 (式 4)。先月を集め終わっていなければ、集め終わったいちばん新しい月の量
+    # (集め終わっていない月は全員で同じなので、全員が同じ月でくらべられる)
+    order_k = next((i for i in range(MONTHS - 1, -1, -1) if months[i] is not None), None)
+    order_month = _add(month, order_k - (MONTHS - 1)) if order_k is not None else None
+    overall = int(months[order_k] or 0) if order_k is not None else 0
+    # 今月のペース: 今月ここまでの量 (spent。開催中のイベントの途中の分も入る) を、月の残りの日数の分だけ伸ばす。
+    # 月の前半は分かった分が少なくぶれるので、PACE_FROM_DAY 日から出す (採点では 15 日の時点で先月の量より当たった)
+    m0, m1 = _month_start(cur), _month_start(_add(cur, 1))
+    elapsed = min(1.0, max(0.0, (now - m0) / (m1 - m0)))
+    pace = round(spent / elapsed) if datetime.fromtimestamp(now, JST).day >= PACE_FROM_DAY and elapsed > 0 else None
 
     # ルームとの関係
     by_room24: dict[int, list[Any]] = {}
@@ -346,7 +362,7 @@ def compute(s: Any, uid: int, now: float, edges: dict[int, int] | None = None,
             "stamina": stamina, "recovery": recovery, "intel": intel, "intel_rounds": len(b_judged), "hit": hit, "hit_rounds": len(shots),
             "momentum": momentum, "new_high": new_high, "fatigue": fatigue, "achievements": achievements, "tops": tops,
             "exp": exp, "level": level, "career": round(career, 1), "first_seen": first_seen, "spread": spread, "main_rooms": main_rooms,
-            "contest": contest, "state": state, "formula": FORMULA, "gaps": sum(1 for v in months if v is None), "fire_rounds": len(fire_pool), "active_months": len(active), "marks": marks, "fan": fan, "overall": overall, "ready": ready, "ready_amount": ready_amount,
+            "contest": contest, "state": state, "formula": FORMULA, "gaps": sum(1 for v in months if v is None), "fire_rounds": len(fire_pool), "active_months": len(active), "marks": marks, "fan": fan, "overall": overall, "order_month": order_month, "decay12": decay12, "pace": pace, "ready": ready, "ready_amount": ready_amount,
             "factor": round(factor * skill, 3), "scale": scale(fire), "rooms": rooms, "psyche": mind,
             "_top_room": top["room_id"] if top else None, "_top_share": top["share"] if top else None}
 
@@ -585,7 +601,7 @@ def reliability(rounds: int | None, months: int | None) -> str | None:
 
 
 def ranking(s: Any, limit: int = 500, grade_of: str | None = None) -> dict[str, Any]:
-    """SHOWROOM 全体の戦力ランキング (総合力の多い順。総合力の索引を上から読む)。順位は同点なら同じ順位 (詳しいページと同じ)。
+    """SHOWROOM 全体の戦力ランキング (総合力 = 先月の量の多い順。総合力の索引を上から読む)。順位は同点なら同じ順位 (詳しいページと同じ)。
     grade_of を付けると、そのランクの人を、ランクの境目の総合力で絞ってから上から読む (上位 limit 人の中から絞るのではない)。"""
     with _snapshot(s):
         return _ranking(s, limit, grade_of)
@@ -608,6 +624,9 @@ def _ranking(s: Any, limit: int, grade_of: str | None) -> dict[str, Any]:
                                               json_extract(g.data, '$.max_out_rounds') AS rounds,
                                               json_extract(g.data, '$.active_months') AS active_months,
                                               json_extract(g.data, '$.recent90') AS recent90,
+                                              json_extract(g.data, '$.spent') AS spent,
+                                              json_extract(g.data, '$.pace') AS pace,
+                                              json_extract(g.data, '$.order_month') AS order_month,
                                               u.name FROM gifter_status g INDEXED BY gifter_status_overall
                                        LEFT JOIN users u USING(user_id) WHERE {where}
                                        ORDER BY g.overall DESC LIMIT ?""", (*args, int(limit)))]
