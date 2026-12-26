@@ -161,6 +161,7 @@ class Config:
     research_archive_gap: float = 6.0  # Internet Archive への問い合わせの間隔 (秒)
     # research.db のバックアップ (state_dir/backup/ に縮めて写す) の時刻 (日本時間、毎日) と残す数
     # (古い日は Google Cloud のディスクの写し 14 日分で戻すので 1 つ。2026-10-21 に利用者が決めた)
+    # 0 なら新しい写しは作らない。今ある写しは消さない
     research_backup_times: str = "4:00"
     research_backup_keep: int = 1
     # バックアップをサーバーの外にも送る Google Cloud Storage のバケット名 (空なら送らない。VM に書き込む権限が要る)
