@@ -1,7 +1,8 @@
 """Internet Archive (web.archive.org) に残っている SHOWROOM の古いページから、消えた情報を取り戻す。
 
 SHOWROOM は、消えたルームを参加ルームの一覧から外し、退会したユーザーの名前を「退会済みユーザー」に置き換える。
-古いページには、その前の姿が残っていることがある:
+古いページには、その前の姿が残っていることがある。ルームのオリジナルアバターも、プロフィールの保存と公開の画像から手元へ戻す
+(`avatar_archive.py`。アカウントの一覧へ書き戻す処理ではない):
 
 - イベントのページ (/event/<key>): 参加ルームの順位・ルーム番号・URL・名前 → 消えたルームを rooms と room_events に足す
 - 貢献ランキングのページ (/event/contribution/<key>?room_id=N): 上位 100 人の順位・名前・ポイント (ユーザー ID は無い)
@@ -427,32 +428,53 @@ def status(store: Store) -> dict[str, Any]:
 class ArchiveWorker:
     def __init__(self, state_dir: Path, gap: float = ARCHIVE_GAP):
         self.c = ArchiveCollector(state_dir, throttle=Throttle(gap, name="Internet Archive"))
+        from .avatar_archive import AvatarArchive
+        self.avatars = AvatarArchive(state_dir, archive_get=self.c.get, throttle=self.c.throttle)
         self.running = False
         self._stop = threading.Event()
 
     def run_forever(self) -> None:
         self.running = True
-        log.info("Internet Archive から、消えたルームと前の名前を取り戻し始めます")
+        log.info("Internet Archive から、消えたルームと前の名前とオリジナルアバターを取り戻し始めます")
         try:
             while not self._stop.is_set():
                 try:
                     worked = self.c.step()
+                    # イベントのページを読んでいるあいだも、8 ページに 1 回はアバターを進める
+                    if worked and self.c.read and self.c.read % 8 == 0:
+                        self._avatar_step()
                 except Exception as e:  # noqa: BLE001 - 1 つの失敗で止めない
                     self.c.last_error = f"{self.c.doing}: {str(e).splitlines()[0] if str(e) else type(e).__name__}"
                     log.warning("Internet Archive から読めませんでした (%s)", self.c.last_error)
                     worked = True
                     self._stop.wait(30)
                 if not worked:
-                    self.c.doing = "待機中"
                     self.c.rematch()
+                    worked = self._avatar_step()
+                if not worked:
+                    self.c.doing = "待機中"
                     self._stop.wait(IDLE)
         finally:
             self.running = False
+            self.avatars.close()
             self.c.close()
+
+    def _avatar_step(self) -> bool:
+        try:
+            worked = self.avatars.step()
+        except Exception as e:  # noqa: BLE001 - 1 つの失敗で止めない
+            self.avatars.last_error = f"{self.avatars.doing}: {str(e).splitlines()[0] if str(e) else type(e).__name__}"
+            log.warning("Internet Archive からアバターを読めませんでした (%s)", self.avatars.last_error)
+            self._stop.wait(30)
+            return True
+        if worked:
+            self.c.doing = self.avatars.doing or "オリジナルアバター"
+        return worked
 
     def state(self) -> dict[str, Any]:
         return {"enabled": True, "running": self.running, "doing": self.c.doing, "read": self.c.read,
-                "last_error": self.c.last_error, "throttle": self.c.throttle.state()}
+                "last_error": self.c.last_error or self.avatars.last_error, "throttle": self.c.throttle.state(),
+                "avatars": self.avatars.status()}
 
 
 WORKER: ArchiveWorker | None = None
