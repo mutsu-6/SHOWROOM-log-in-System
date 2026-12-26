@@ -294,8 +294,8 @@ def test_part_averages_known_months():
 
 
 
-def test_overall_is_recent_months_weighted_by_age(tmp_path):
-    """総合力 (式 3) は、直近 12 か月の月の量を古いほど軽く足したもの (1 か月で重み半分)。前の式の値は「出てきた時の量」に残す。"""
+def test_overall_is_last_month_and_keeps_decay(tmp_path):
+    """総合力 (式 4) は先月の量。古いほど軽く足す量 (式 3) は decay12 に、前の式の値は「出てきた時の量」に残す。"""
     from showroom_keeper.gifter_analysis import _add, last_month
 
     d = _db(tmp_path)
@@ -304,6 +304,39 @@ def test_overall_is_recent_months_weighted_by_age(tmp_path):
         st = gs.read(s, 7)
         month = last_month(NOW)
         totals = {r[0]: r[1] for r in s.all("SELECT month, points FROM user_month WHERE user_id=7")}
-    want = round(sum(totals.get(_add(month, -k), 0) * 0.5 ** k for k in range(gs.MONTHS)))
-    assert st["formula"] == gs.FORMULA == 3 and st["overall"] == want and want > 0
+    decay = round(sum(totals.get(_add(month, -k), 0) * 0.5 ** k for k in range(gs.MONTHS)))
+    assert st["formula"] == gs.FORMULA == 4
+    assert st["overall"] == totals.get(month, 0) and st["order_month"] == month
+    assert st["decay12"] == decay and decay > 0
     assert "ready_amount" in st and st["ready_amount"] >= 0
+
+
+def test_pace_from_mid_month(tmp_path):
+    """今月のペースは 15 日から: 今月ここまで ÷ 月の過ぎた割合。それより前は出さない。"""
+    from datetime import datetime
+
+    from showroom_keeper.status import JST
+
+    d = _db(tmp_path)
+    with Store(d) as s:
+        late = datetime.fromtimestamp(NOW, JST).replace(day=20, hour=12, minute=0, second=0, microsecond=0).timestamp()
+        early = datetime.fromtimestamp(NOW, JST).replace(day=3, hour=12, minute=0, second=0, microsecond=0).timestamp()
+        a, b = gs.compute(s, 7, late), gs.compute(s, 7, early)
+    m0 = gs._month_start(gs._add(gs.last_month(late), 1))
+    m1 = gs._month_start(gs._add(gs.last_month(late), 2))
+    assert a["pace"] == round(a["spent"] / ((late - m0) / (m1 - m0)))
+    assert b["pace"] is None
+
+
+def test_order_month_falls_back_when_last_month_unknown(tmp_path, monkeypatch):
+    """先月を集め終わっていなければ、集め終わったいちばん新しい月の量で並べる (全員同じ月)。"""
+    from showroom_keeper.gifter_analysis import _add, last_month
+
+    d = _db(tmp_path)
+    month = last_month(NOW)
+    monkeypatch.setattr(gs, "unknown_months", lambda s: {month})
+    with Store(d) as s:
+        st = gs.compute(s, 7, NOW)
+        totals = {r[0]: r[1] for r in s.all("SELECT month, points FROM user_month WHERE user_id=7")}
+    prev = _add(month, -1)
+    assert st["order_month"] == prev and st["overall"] == totals.get(prev, 0)

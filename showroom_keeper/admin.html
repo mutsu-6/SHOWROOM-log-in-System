@@ -541,7 +541,7 @@ td a.name-link, td a { word-break: break-word; }
       <a href="#gifters" data-sub="list">一覧</a>
       <a href="#gifters/trend" data-sub="trend">離れつつある・伸びている</a>
       <a href="#gifters/watch" data-sub="watch">気になる</a>
-      <a href="#gifters/power" data-sub="power">出てきた時の量の順位</a>
+      <a href="#gifters/power" data-sub="power">先月の量の順位</a>
       <a href="#gifters/words" data-sub="words">言葉</a>
       <a href="#gifters/heat" data-sub="heat">ヒートマップ</a>
     </nav>
@@ -884,7 +884,7 @@ const loadAcc = () => ACC ? Promise.resolve(ACC) : api("/api/backtest").then((d)
 // 答え合わせの結果は、作った時の名前のまま残っているので、前の名前を使っていた予測は画面で名前を置き換える (再設計の ③)
 const ACC_NAMES = {
   status_fire: ["本気の 1 回の量 (前: ステータスの火力)"], status_overall: ["出てきた時の量 (前: 次の勝負の見込み量・総合力)"],
-  status_order: ["今の強さの並び (前: 出てきた時の量の並び・見込み量の並び)", "今の強さの多い人ほど、次の 30 日に多く出すか (2 人を選んだ時に、多い方が当たる割合。でたらめなら 50%)"],
+  status_order: ["先月の量の並び (前: 今の強さの並び・出てきた時の量の並び)", "並びの元の量 (2026-12-26 から先月の量。その前は古いほど軽く足す量・出てきた時の量) の多い人ほど、次の 30 日に多く出すか (2 人を選んだ時に、多い方が当たる割合。でたらめなら 50%)"],
   status_state: ["最近の様子 (前: ステータスの状態)", "上り調子・安定・送らずファンのまま・送らずファンからも外れた・3 か月見えない が、次の 3 か月に言ったとおりになるか"],
   power_forecast: ["出せる量の今月の予想 (前: 戦力の今月の予想)"], power_upper: ["出せる量の「大きな勝負なら」 (前: 戦力の「大きな勝負なら」)"],
   psyche_range: ["気持ちの移り変わりの見込みの幅 (前: 心のカルテ)"], psyche_appear: ["気持ちの移り変わりの出てくる見込み (前: 心のカルテ)"],
@@ -1995,7 +1995,7 @@ const WALL_NOTE = "見えた回 = 貢献ランキング (各ルームの上位 1
 // キーは前の名前 (サーバーが返す値・保存してある値は前の名前のまま。画面に出す時だけ置き換える)。[名前, 短い列名, 説明]。前の名前でも「言葉」から探せる
 const TERMS = {
   "ステータス": ["数字のまとめ", "まとめ", "ギフター 1 人の、出せる量・勝負の選び方・最近の様子・これまでの記録の数字"],
-  "戦力ランキング": ["出てきた時の量の順位", "量の順位", "次の勝負に出てきて本気を出したら、1 人が出せる量 (出てきた時の量) の多い順。出てくるかは入っていない。上位 10% の人だけ。前の名前: 見込み量の順位"],
+  "戦力ランキング": ["先月の量の順位", "量の順位", "SHOWROOM 全体で、先月の貢献 pt の合計の多い順 (2026-12-26 から)。月の 15 日からは今月のペースも並べる。上位 10% の人だけ。前の名前: 出てきた時の量の順位・見込み量の順位"],
   "パワーギフター": ["上位 10% の人", "上位の人", "直近 12 か月のどこかの月で、その月に貢献ランキングに出た人の上から 10% に入った人。数字のまとめを作るのはこの人たちだけ"],
   "心のカルテ": ["気持ちの移り変わり (推測)", "移り変わり", "送った量とファンレベルの線のずれ方から読んだ、時期ごとの様子。どれも推測で、本当の理由はデータからは分からない"],
   "財布": ["出せる量", "量", "どれだけ出せるか"],
@@ -2003,9 +2003,11 @@ const TERMS = {
   "心": ["最近の様子", "最近", "最近増えているか・出しすぎていないか"],
   "経歴": ["これまでの記録", "記録", "どれだけ長く・何回勝負に出てきたか"],
   "相性": ["場面ごとの違い", "場面", "大会などの場面で、ふだんとどう違うか"],
-  "総合力": ["今の強さ", "強さ", "直近 12 か月の月の貢献 pt を、古い月ほど軽く足したもの (1 か月前は半分、2 か月前は 4 分の 1…)。写しの採点で、次の月に多く送る人の並びの当たりが 78% (前の式は 56%)。前の名前: 出てきた時の量・総合力"],
+  "総合力": ["先月の量", "先月", "先月の貢献 pt の合計 (SHOWROOM の取得値。倍率は掛け直さない。先月を集め終わっていなければ、集め終わったいちばん新しい月)。写しの採点 (7〜9 月) で、次の月に多く送る人の並びの当たりが 81% (古いほど軽く足す量 79%・2026-10 までの式 56%)。先月に出ていない人は 0 になるので、休んだ月のある大口は「最近 90 日」と「古いほど軽く足す量」も見る。前の名前: 今の強さ・出てきた時の量・総合力"],
+  "今月のペース": ["今月のペース", "ペース", "今月ここまでの貢献 pt を、月の残りの日数の分だけそのまま伸ばした量 (参考の見込み。月の 15 日から出す)。写しの採点で、15 日の時点の「その月の残りの量の並び」が 83% (先月の量 81%)。開催中のイベントの途中の分も入り、1 日 1 回作るので最大 1 日遅れる。100 位の外の分は入らない (0 ではなく分からない)"],
+  "古いほど軽く足す量": ["古いほど軽く足す量", "軽く足す量", "直近 12 か月の月の貢献 pt を、古い月ほど軽く足したもの (1 か月前は半分、2 か月前は 4 分の 1…)。2026-12-12〜12-26 は並びの元だった。先月だけ休んだ人も 0 にならない"],
   "出てきた時の量": ["出てきた時の量", "出た時の量", "次の勝負に出てきたら出せる量。出てくるかは入っていない (予測ではない)。本気の 1 回の量と今月の残りの小さい方 × 最近の様子の係数 × 選び方の係数 (pt。係数は確かめていない仮の値)。2026-12 までは、これが並びの元だった"],
-  "ランク": ["今の強さの段階", "段階", "今の強さの上から 1% が S・5% が A・20% が B・50% が C、それより下が D"],
+  "ランク": ["先月の量の段階", "段階", "先月の量の上から 1% が S・5% が A・20% が B・50% が C、それより下が D"],
   "今撃てる量": ["今出せる量 (推定)", "今出せる", "本気の 1 回の量と今月の残り (推定) の小さい方。お金の残りではない"],
   "HP (月の予算)": ["月のふつうの量", "月の量", "直近 12 か月の、送った月の量の中ほど (見えた貢献 pt からの推定。持っているお金ではない)"],
   "残弾": ["今月の残り (推定)", "今月の残り", "月のふつうの量 − 今月に終わる (予定の) イベントで今までに見えた量。0 より下は 0。推定で、使えるお金の残高ではない"],
@@ -2052,7 +2054,7 @@ const ptYen = (v) => v ? `${shortNum(v)} <small>pt</small>` : "—";
 // 円は 3 pt = 1 円で割った参考の目安 (gifter_analysis.PT_PER_YEN)。無料の星や倍率の違いがあるので、使ったお金そのものではない
 const yenOf = (v) => v ? `参考 約 ${shortNum(Math.round(v / 3))} 円` : "";
 // [キー, 前の名前 (TERMS のキー), 値の出し方, 説明]
-const STATUS_FORMULA = 3;  // gifter_status.FORMULA と同じ (式を変えた版)
+const STATUS_FORMULA = 4;  // gifter_status.FORMULA と同じ (式を変えた版)
 const STATUS_GROUPS = [
   ["財布", [
     ["hp", "HP (月の予算)", (st) => ptYen(st.hp), "直近 12 か月の、送った月の量の中ほど (見えた貢献 pt からの推定。持っているお金ではない)"],
@@ -2108,11 +2110,12 @@ function gifterStatus(st, uid) {
   const sc = st.scores || {};
   const bar = (v) => v == null ? '<span class="uid">—</span>' : `<span class="sbar"><i style="width:${v}%"></i></span>${v}`;
   h += `<div class="st-head"><div><div class="tiles" style="margin-bottom:8px">
-      ${tile(term("総合力"), `<span class="st-grade ${esc(st.grade || "")}">${esc(st.grade || "—")}</span> ${shortNum(st.overall)} <small>pt</small>`, `全体 ${num(st.rank)} 位${st.people ? ` / ${num(st.people)} 人` : ""} ・ 評価 ${sc.overall ?? "—"}`)}
+      ${tile(term("総合力"), `<span class="st-grade ${esc(st.grade || "")}">${esc(st.grade || "—")}</span> ${shortNum(st.overall)} <small>pt</small>`, `${st.order_month ? `${esc(st.order_month.replace("-", "/"))} の量 ・ ` : ""}全体 ${num(st.rank)} 位${st.people ? ` / ${num(st.people)} 人` : ""} ・ 評価 ${sc.overall ?? "—"}`)}
+      ${st.pace != null ? tile(term("今月のペース"), ptYen(st.pace), `<span class="tag">参考</span> 今月ここまで ${shortNum(st.spent || 0)} pt を月の終わりまで伸ばした量`) : ""}
       ${st.ready_amount != null ? tile(term("出てきた時の量"), ptYen(st.ready_amount), `今出せる量 ${shortNum(st.ready)} pt × 最近の様子と選び方 ${st.factor}`) : tile(term("今撃てる量"), ptYen(st.ready), `本気の量と今月の残りの小さい方。最近の様子と選び方で ×${st.factor}`)}
       ${tile(term("火力"), ptYen(st.fire), `${esc(st.scale)} ・ ${yenOf(st.fire)}`)}
       ${tile("最近の様子", st.marks.map(markTag).join(" "), st.fan ? "直近 3 か月のアクティブファンにいる" : st.state === "不明" ? "直近 3 か月のアクティブファンに見えない (名簿が全員分でないので、居ないとは言えない)" : "直近 3 か月のアクティブファンにいない")}
-    </div><div class="hint" style="margin-top:0">今の強さ = 直近 12 か月の月の量を、古い月ほど軽く足したもの (並びと S〜D の元)。出てきた時の量 = 次の勝負に出てきたら、1 人で動かせる量 (本気の量と今月の残りの小さい方 × 最近の様子 × 選び方)。出てくるかは入っていないので、次に来る量の予測ではありません。S〜D は今の強さの段階で、上位 10% の人の中で上から 1% が S・5% が A・20% が B・50% が C、それより下が D。
+    </div><div class="hint" style="margin-top:0">先月の量 = 先月の貢献 pt の合計 (並びと S〜D の元)。今月のペース = 今月ここまでを月の終わりまで伸ばした参考の量 (15 日から)。${st.decay12 != null ? `古いほど軽く足す量は ${shortNum(st.decay12)} pt。` : ""}出てきた時の量 = 次の勝負に出てきたら、1 人で動かせる量 (本気の量と今月の残りの小さい方 × 最近の様子 × 選び方)。出てくるかは入っていないので、次に来る量の予測ではありません。S〜D は先月の量の段階で、上位 10% の人の中で上から 1% が S・5% が A・20% が B・50% が C、それより下が D。
       評価 (1〜100) は、上位 10% の人の中で上から何番目くらいか。前の名前: 総合力・今撃てる量・火力・ランク。${esc(st.month.replace("-", "/"))} までの集め終わった月と、今月ここまでの分から。${esc(runNote(st.run))}。どの線も仮の値です${(st.formula || 1) < STATUS_FORMULA ? "。<b>この人の値は前の式のまま。新しい式での作り直しが全員分終わった時に、値・順位・段階が全員そろって入れ替わります</b>" : ""}</div></div>
     ${accTag("status_overall", "status_order")}<div class="hint acc" style="margin-top:2px">${accKind("status_state", st.state, markName(st.state))}</div></div>
     <div>${radarSvg(sc)}</div></div>`;
@@ -2224,7 +2227,7 @@ function wordsSection() {
 }
 const power = { grade: "all", data: null, byGrade: {}, steady: true };  // steady: 回数の少ない人 (信頼度が「参考」) を除く。初めは除く (2026-11-13、1 回だけの爆投げが上に来るため。押すと出す)  // byGrade: ランクで絞った分 (サーバーがランクの境目で絞って返す)
 async function showPowerRanking(box) {
-  if (!power.data) box.innerHTML = loadingHtml("出てきた時の量の順位を読み込んでいます…");
+  if (!power.data) box.innerHTML = loadingHtml("先月の量の順位を読み込んでいます…");
   try { power.data = await api("/api/research/power?limit=500"); power.byGrade = {}; } catch (e) { box.innerHTML = errorHtml(e); return; }
   if (page.name !== "gifters") return;
   drawPowerRanking(box);
@@ -2239,10 +2242,10 @@ function drawPowerRanking(box) {
   const all = power.grade === "all" ? d.rows : gd ? gd.rows : [];
   const rows = power.steady ? all.filter((r) => r.reliability !== "参考") : all;
   box.innerHTML = `<div class="summary">${stat(num(d.people || d.rows.length), "上位 10% の人 (人)")}${["S", "A", "B"].map((g) => stat(num(d.rows.filter((r) => r.grade === g).length), `上位 ${num(d.rows.length)} 人のうち ${g}`)).join("")}</div>
-    <div class="hint">SHOWROOM 全体で、今の強さ (直近 12 か月の月の量を、古い月ほど軽く足したもの) の多い順。上位 10% の人 = 直近 12 か月のどこかの月で、その月に貢献ランキングに出た人の上から 10% に入った人。S〜D は今の強さの段階。前の名前: 出てきた時の量の順位・見込み量の順位・戦力ランキング・総合力・パワーギフター・ランク。${d.at ? `${tm(d.at, true)} に作り終えた分` : ""}。どの線も仮の値です</div>
+    <div class="hint">SHOWROOM 全体で、先月の量 (${d.rows[0] && d.rows[0].order_month ? `${esc(d.rows[0].order_month.replace("-", "/"))} の` : ""}貢献 pt の合計) の多い順。写しの採点で、次の月に多く送る人の並びがいちばん当たった物差しです (81%)。先月に休んだ大口は下に来るので、「最近 90 日」も見てください。${d.rows.some((r) => r.pace != null) ? "今月のペース = 今月ここまでを月の終わりまで伸ばした参考の量 (月の 15 日から。列の見出しを押すと、その順に並べ替えられます)。" : ""}上位 10% の人 = 直近 12 か月のどこかの月で、その月に貢献ランキングに出た人の上から 10% に入った人。S〜D は先月の量の段階。前の名前: 今の強さの順位・出てきた時の量の順位・見込み量の順位・戦力ランキング・総合力・パワーギフター・ランク。${d.at ? `${tm(d.at, true)} に作り終えた分` : ""}。どの線も仮の値です</div>
     <div class="row" style="margin:8px 0"><div class="filters grow">${[["all", "すべて"], ["S", "S"], ["A", "A"], ["B", "B"], ["C", "C"], ["D", "D"]].map(([g, l]) => `<button type="button" class="fchip ${power.grade === g ? "active" : ""}" data-pg="${g}">${l}</button>`).join("")}
       <button type="button" class="fchip ${power.steady ? "active" : ""}" data-psteady="1" title="くらべた回が 1 回・送った月が 1 か月だけの人は、その 1 回がそのまま出てきた時の量になるので、初めは除いています。押すと出します (消してはいません)">1 回だけの人を除く${power.steady ? ` (${num(all.length - rows.length)} 人)` : ""}</button></div></div>
-    <div class="hint">出てきた時の量は「次に出てきて、全力を出したら」の量です。出てくるかどうかは入っていないので、次に来る量の予測ではありません (採点では、先月の量の順の方が当たっています)。くらべた回が少ない人ほど当てになりません (信頼度: 参考 = 1 回か 1 か月だけ・低 = 3 回以下か 2 か月以下・中 = 9 回以下・高 = 10 回以上)</div>`
+    <div class="hint">くらべた回が少ない人ほど当てになりません (信頼度: 参考 = 1 回か 1 か月だけ・低 = 3 回以下か 2 か月以下・中 = 9 回以下・高 = 10 回以上)</div>`
     + dataTable("power-rank", [
       { label: "順位", num: true, value: (r) => r.rank, html: (r) => `<b>${num(r.rank)}</b>` },
       { label: "ギフター", value: (r) => r.name || String(r.user_id), html: (r) => `${gifterLink(r.user_id, r.name || `ID ${r.user_id}`)} <span class="uid uid-id">ID ${esc(r.user_id)}</span>`, cls: "name" },
@@ -2250,13 +2253,17 @@ function drawPowerRanking(box) {
       { label: "信頼度", value: (r) => ({ 高: 4, 中: 3, 低: 2, 参考: 1 })[r.reliability] || 0, html: (r) => r.reliability ? `<span class="tag ${r.reliability === "参考" ? "warn" : r.reliability === "低" ? "" : "live"}">${esc(r.reliability)}</span><div class="uid">${r.rounds != null ? `${num(r.rounds)} 回・${num(r.active_months ?? 0)} か月` : ""}</div>` : '<span class="uid">次の作り直しから</span>' },
       { label: "最大の回", num: true, value: (r) => r.max_out || 0, html: (r) => r.max_out != null ? shortNum(r.max_out) : "-" },
       { label: termShort("火力"), num: true, value: (r) => r.firepower, html: (r) => `${shortNum(r.firepower)}<div class="uid">${esc(r.scale)}</div>` },
+      ...(d.rows.some((r) => r.pace != null) ? [
+        { label: "今月ここまで", num: true, value: (r) => r.spent || 0, html: (r) => r.spent != null ? shortNum(r.spent) : "-" },
+        { label: termShort("今月のペース"), num: true, value: (r) => r.pace || 0, html: (r) => r.pace != null ? `${shortNum(r.pace)}<div class="uid">参考</div>` : "-" },
+      ] : []),
       { label: "最近 90 日", num: true, value: (r) => r.recent90 || 0, html: (r) => r.recent90 != null ? shortNum(r.recent90) : "-" },
       { label: termShort("HP (月の予算)"), num: true, value: (r) => r.budget, html: (r) => shortNum(r.budget) },
       { label: termShort("残弾"), num: true, value: (r) => r.left_pt, html: (r) => shortNum(r.left_pt) },
       { label: "最近の様子", value: (r) => markName(r.state), html: (r) => markTag(r.state) },
       { label: "主なルーム", value: (r) => r.top_name || "", html: (r) => r.top_key ? `${roomLink(r.top_key, r.top_name)}<div class="uid">このルームへ ${pctText(r.top_share)}</div>` : "-" },
-    ], rows, { sort: 0, desc: false, phone: [1, 2, 3], csvName: "出てきた時の量の順位", rowAttr: (r) => `class="clickable" data-go="#gifter/${esc(r.user_id)}"`,
-      note: `${power.grade === "all" ? "上位 500 人まで" : gd ? `段階 ${power.grade} の人の上から 500 人まで (全体の中から絞っています)` : "読み込んでいます…"}。順位は全体での順位で、出てきた時の量が同じなら同じ順位。くわしくは、名前を押すと出るギフターのページの「数字のまとめ」` });
+    ], rows, { sort: 0, desc: false, phone: [1, 2, 3], csvName: "先月の量の順位", rowAttr: (r) => `class="clickable" data-go="#gifter/${esc(r.user_id)}"`,
+      note: `${power.grade === "all" ? "上位 500 人まで" : gd ? `段階 ${power.grade} の人の上から 500 人まで (全体の中から絞っています)` : "読み込んでいます…"}。順位は全体での順位で、先月の量が同じなら同じ順位。くわしくは、名前を押すと出るギフターのページの「数字のまとめ」` });
 }
 $("#gf-body").addEventListener("click", (ev) => {
   if (ev.target.closest("[data-psteady]") && power.data) {
