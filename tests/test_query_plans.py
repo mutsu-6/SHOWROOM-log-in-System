@@ -606,3 +606,18 @@ def test_backtest_decisive_reads_one_person_and_rounds_by_key(traced):
 def test_weekly_numbers_use_indexes(traced):
     """週の数字 (管理画面の「収集」) は、大きな表を全部読まない。"""
     check(traced, lambda d: research.weekly_numbers(d))
+
+
+def test_forecast_log_reads_by_event_and_room(traced):
+    """勝敗予想の材料: 推移は event_id と時刻、参加ルームは event_id、地力は主キーで読む。"""
+    from showroom_keeper import forecast_log
+
+    with Store(traced[0]) as s:
+        s.upsert_events([{"event_id": 9, "name": "開催中", "start": NOW - DAY, "end": NOW + DAY}])
+        s.set_event_rooms(9, [{"room_id": r, "point": r} for r in range(1, 6)], NOW)
+        s.add_progress(9, [{"room_id": r, "point": r} for r in range(1, 6)], NOW - 600)
+
+    def run(d):
+        with Store(d) as s:
+            forecast_log.record(s, "2026-12-26", NOW)
+    check(traced, run)

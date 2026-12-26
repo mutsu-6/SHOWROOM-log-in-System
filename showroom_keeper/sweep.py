@@ -30,7 +30,7 @@ import traceback
 from pathlib import Path
 from typing import Any, Callable
 
-from . import heat, onlives, research, room_analysis, series
+from . import forecast_log, heat, onlives, research, room_analysis, series
 from .recorder import next_page_number
 from .status import JST
 from .research import ARCHIVE_HOLD, PENDING_RANKING, RANKING_RETRIES, SKIPPED_ROOM, Collector, anchor_order, is_missing
@@ -223,6 +223,8 @@ class Sweeper:
             self.doing = "ヒートマップの区切り"
         if heat.power_step(st, now):  # ルームの地力と残弾 (ギフターのステータスを作り終えたあと、暇な時に 1 回)
             self.doing = "ルームが集められる量と今月の残り"
+        if forecast_log.step(st, now):  # 開催中のイベントの勝敗予想の材料 (1 日 1 回。SHOWROOM には問い合わせない)
+            self.doing = "勝敗予想の材料"
         # 登録時期の目印を先にそろえる (その間も、開催中のイベントの推移は 1 時間ごとに残す)
         if not st.meta("anchor_done_at") and (self._next_progress(now) or self._next_signup_anchor(now)):
             return True
