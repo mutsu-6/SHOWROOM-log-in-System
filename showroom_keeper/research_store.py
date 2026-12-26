@@ -225,6 +225,11 @@ CREATE TABLE IF NOT EXISTS room_point_12h (
 CREATE TABLE IF NOT EXISTS room_power (
     room_id INTEGER PRIMARY KEY, at REAL, power INTEGER, left_pt INTEGER, people INTEGER, guns INTEGER, mains INTEGER, data TEXT);
 CREATE INDEX IF NOT EXISTS room_power_power ON room_power(power);
+-- 開催中のイベントの勝敗予想の材料 (forecast_log.py が毎日 1 回)。room_power は上書きされるので、その日の値を写して残す。
+-- block_id はブロックの無いイベントで -1。power_at はその room_power を作った時刻
+CREATE TABLE IF NOT EXISTS forecast_log (
+    day TEXT, event_id INTEGER, room_id INTEGER, block_id INTEGER, at REAL, point INTEGER, power INTEGER, left_pt INTEGER,
+    people INTEGER, guns INTEGER, power_at REAL, PRIMARY KEY (day, event_id, room_id)) WITHOUT ROWID;
 -- イベントの最終の順位のうち、上の方 (上から GifterStatus の ROUND_RANKS 位か、特典の順位の 1 つ下まで) と、隣の順位との差・
 -- 勝負になった回か (特典の境目で、差がポイントの 1 割以内か、大会の 2 段階目より後)・目標 (特典の順位) に届いたか。
 -- ギフターのステータス (gifter_status.py) が、終わったイベントを 1 回ずつ作る。event_rounds_done は作り終えたイベント
