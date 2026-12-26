@@ -1,0 +1,10 @@
+---
+description: コードのリポジトリと本番サーバーの記録の、両方へ届く入口
+alwaysApply: true
+---
+
+- コードはこのリポジトリ。ギフトなどの記録は本番 `instance-20261014-163017` の `~/SHOWROOM-log-in-System/data/` にある
+- 本番へ入る時は `tools/本番へ.sh` を使う。引数なしは `research.db` が読めるかの確認だけ。続けて渡した文字列が、サーバーで実行するコマンドになる
+- gcloud でログイン済みの場所 (Mac) は、そのインスタンスだけへ ssh する。クラウドは `TAILSCALE_AUTHKEY` と `SHOWROOM_SSH_PRIVATE_KEY` がある時だけ、tailnet の中から入る
+- サーバーに GCP のアカウントを付け直さない。officea の設定、ファイアウォール、Funnel は変えない
+- 秘密鍵、パスワード、ギフターの名前と ID は、ファイル・コミット・プルリクエスト・報告に書かない。人数を数える時は `COUNT(DISTINCT user_id)` のように、ID 自体を持ち出さない
