@@ -96,6 +96,11 @@ class Config:
     gift_paid_max: int = 1_000_000  # 1 回の予約の有料の上限 (SG)。0 なら有料は予約できない
     gift_paid_daily_max: int = 1_000_000  # 1 日 (日本時間) の有料の上限 (SG)。予約した分と送った分と「不明」の分の合計
     gift_late_limit: float = 2.0  # 予定の時刻からこの秒数より遅れたら送らない
+    # オリジナルアバターを、配信中の無料ギフトでアカウントの一覧へ入れ、入れられない画像は手元の一覧へ残す
+    # (showroom_keeper/avatar_bridge.py)。既定は off。本当に送るには gift_send も on が要る
+    avatar_bridge: bool = False
+    avatar_bridge_hourly: int = 12  # 1 時間に送る無料ギフトの上限 (ルーム数)
+    avatar_bridge_keep_stars: int = 20  # 星をこの数より多く持っている時だけ送る
     # ログインした状態で訪問しないルーム (入室しない・ギフトの記録やログイン確認にもログインを使わない)。
     # 視聴するルーム (rooms) にも入れた時は、視聴を優先する
     no_visit_rooms: list[str] = field(default_factory=list)
@@ -259,6 +264,8 @@ class Config:
             raise ValueError("mission_view_seconds は 30 以上である必要があります (30 秒以上で 1 回の視聴)")
         if self.gift_paid_max < 0 or self.gift_paid_daily_max < 0 or self.gift_late_limit < 0:
             raise ValueError("gift_paid_max・gift_paid_daily_max・gift_late_limit は 0 以上である必要があります")
+        if self.avatar_bridge_hourly < 0 or self.avatar_bridge_keep_stars < 0:
+            raise ValueError("avatar_bridge_hourly・avatar_bridge_keep_stars は 0 以上である必要があります")
 
 
 ENV_PREFIX = "SHOWROOM_"
