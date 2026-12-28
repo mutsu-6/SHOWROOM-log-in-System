@@ -1317,14 +1317,38 @@ def analyze(state_dir: Path, support: list[str], limit: int = 300, max_age: floa
             base = _run_base(sd, limit, max_age)
         else:
             base = b[1]
-            if time.time() - b[0] >= max_age:
-                with _analysis_guard:
-                    # メモリの空きが少ない時 (視聴のブラウザと重なった時) は数え直さず、前の結果を出す (次に開いた時にまた確かめる)
-                    if sd.resolve() not in _analysis_running and not memory.tight():
-                        _analysis_running.add(sd.resolve())
-                        threading.Thread(target=_refresh_analysis, args=(sd, limit), name="analysis", daemon=True).start()
+            # ページを開いた時には数え直さない (base_step が朝に 1 日 1 回数え直す)。前は 1 時間たって開くたびに裏で数え直していて、
+            # サーバーで 93 分・Python が 0.8GB 増えて swap に追い出し、そのあいだ管理画面の全部のページが遅くなっていた
+            # (2026-12-28。12/22 のあとは更新の再起動で毎回途中で止まり、開くたびに最初からやり直していた)
+            if time.time() - b[0] >= BASE_STALE:
                 return {**_view(sd, base, support, limit, key), "stale": True}
     return _view(sd, base, support, limit, key)
+
+
+BASE_EVERY = 20 * 3600  # 土台がこれより古ければ、朝の空いている時間に数え直す (秒)
+BASE_HOURS = (5, 11)  # 数え直しを始めてよい時間 (日本時間。この時から、この時の前まで。夜の配信の多い時間を避ける)
+BASE_STALE = 36 * 3600  # 土台がこれより古ければ、画面に「前の集計です」と出す (朝に数え直せなかった日)
+
+
+def base_step(state_dir: Path, now: float | None = None) -> bool:
+    """土台が古ければ、朝の空いている時間に裏で数え直しを始める (収集の合間に呼ぶ)。始めたら True。
+
+    一度も作っていない時は、ページを開いた時に作る (analyze)。メモリの空きが少ない時・サーバーが重い時は始めない。
+    """
+    now = time.time() if now is None else now
+    sd = Path(state_dir)
+    hour = datetime.fromtimestamp(now, JST).hour
+    if not BASE_HOURS[0] <= hour < BASE_HOURS[1]:
+        return False
+    b = _get_base(sd)
+    if b is None or now - b[0] < BASE_EVERY or memory.tight():
+        return False
+    with _analysis_guard:
+        if sd.resolve() in _analysis_running:
+            return False
+        _analysis_running.add(sd.resolve())
+    threading.Thread(target=_refresh_analysis, args=(sd, int(b[1].get("limit") or 300)), name="analysis", daemon=True).start()
+    return True
 
 
 def _view(state_dir: Path, base: dict[str, Any], support: list[str], limit: int, key: Any) -> dict[str, Any]:

@@ -103,3 +103,25 @@ def test_api_lag(tmp_path):
     live_events.append(tmp_path, "r", {"at": t + 301, "live_id": 1, "kind": "lag", "ws_at": t + 300, "ws": 13000, "api": 13000})
     lag = ea.api_lag(tmp_path, NOW)
     assert lag["samples"] == 2 and lag["behind"] == 0.5 and lag["median_s"] == 60 and lag["timed"] == 1
+
+
+def test_api_lag_soon_counts_behind_and_keeps_the_result(tmp_path):
+    """画面用は待たせない: 初めは None を返して裏で数え、次からはその結果 (ファイルにも残す) を返す。"""
+    import threading
+    import time
+
+    from showroom_keeper import live_events
+
+    now = time.time()
+    t = now - 1000
+    for k in range(5):  # 1 秒に 10 pt ずつ伸びている
+        live_events.append(tmp_path, "r", {"at": t + k * 100, "live_id": 1, "kind": "p5", "p": 10000 + k * 1000})
+    live_events.append(tmp_path, "r", {"at": t + 201, "live_id": 1, "kind": "lag", "ws_at": t + 200, "ws": 12000, "api": 11400})
+    ea._lag.clear()
+    assert ea.api_lag_soon(tmp_path, now) is None  # まだ数えていない (ページは待たない)
+    for th in [th for th in threading.enumerate() if th.name == "api-lag"]:
+        th.join(30)
+    assert ea.api_lag_soon(tmp_path, now + 1)["median_s"] == 60
+    ea._lag.clear()  # 起動し直した
+    assert ea.api_lag_soon(tmp_path, now + 2)["samples"] == 1  # ファイルに残した結果を使う
+    assert not [th for th in threading.enumerate() if th.name == "api-lag"]  # 新しいので数え直さない

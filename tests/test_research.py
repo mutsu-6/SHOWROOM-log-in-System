@@ -1409,8 +1409,21 @@ def test_sweep_keeps_gift_daily_up_to_date(tmp_path):
         assert s.scalar("SELECT SUM(paid_points) FROM room_gift_daily WHERE room_key='aaa'") == 100
 
 
-def test_old_analysis_is_returned_at_once_and_counted_again_behind(collected, monkeypatch):
-    """古くなった分析は、前の結果をすぐ返して裏で数え直す。起動し直したあとは、ファイルに残した結果を使う。"""
+def _morning(hour: int = 6) -> float:
+    """日本時間の今日の hour 時 (土台を数え直してよい時間かどうかを決めるため)。"""
+    from showroom_keeper.status import JST
+
+    return datetime.now(JST).replace(hour=hour, minute=0, second=0, microsecond=0).timestamp()
+
+
+def _join_analysis() -> None:
+    for t in [t for t in threading.enumerate() if t.name == "analysis"]:
+        t.join(30)
+
+
+def test_old_analysis_is_not_counted_again_when_the_page_is_opened(collected, monkeypatch):
+    """古くなった分析を開いても、裏で数え直さない (2026-12-28: 開くたびに 93 分の数え直しが始まり、全部のページが遅くなっていた)。
+    前の結果をすぐ返し、数え直しは朝の空いている時間に base_step が始める。起動し直したあとは、ファイルに残した結果を使う。"""
     collected = collected[0]
     first = research.analyze(collected, [])
     research.forget_analysis()  # 集め終わった (古くなった)
@@ -1419,9 +1432,13 @@ def test_old_analysis_is_returned_at_once_and_counted_again_behind(collected, mo
     monkeypatch.setattr(research, "_refresh_analysis", lambda *a: started.append(a) or real(*a))
     again = research.analyze(collected, [])
     assert again.get("stale") is True and again["analyzed_at"] == first["analyzed_at"]
-    for t in [t for t in threading.enumerate() if t.name == "analysis"]:
-        t.join(30)
+    _join_analysis()
+    assert not started  # ページを開いただけでは数え直さない
+    assert not research.base_step(collected, _morning(22))  # 夜は始めない
+    assert research.base_step(collected, _morning(6))  # 朝は始める
+    _join_analysis()
     assert started and research.analyze(collected, [])["analyzed_at"] > first["analyzed_at"]
+    assert not research.base_step(collected, _morning(7))  # 新しいので数え直さない
     research._analysis.clear()  # 起動し直した
     assert research.analyze(collected, [])["candidate_count"] == 3 and research._analysis  # ファイルから読んだ
 
@@ -1431,9 +1448,9 @@ def test_counting_again_behind_also_prepares_the_last_opened_room(collected, mon
     collected = collected[0]
     research.analyze(collected, ["support"])
     research.forget_analysis()
-    research.analyze(collected, ["support"])  # 前の結果をすぐ返し、裏で数え直す
-    for t in [t for t in threading.enumerate() if t.name == "analysis"]:
-        t.join(30)
+    research.analyze(collected, ["support"])  # 前の結果をすぐ返す
+    assert research.base_step(collected, _morning())
+    _join_analysis()
     made = []
     real = research._analyze_view
     monkeypatch.setattr(research, "_analyze_view", lambda *a: made.append(a) or real(*a))
@@ -1442,7 +1459,7 @@ def test_counting_again_behind_also_prepares_the_last_opened_room(collected, mon
 
 
 def test_old_analysis_waits_while_memory_is_tight(collected, monkeypatch):
-    """メモリの空きが少ない時 (視聴のブラウザと重なった時) は、古くなった分析を裏で数え直さず、前の結果を出し続ける。"""
+    """メモリの空きが少ない時 (視聴のブラウザと重なった時) は、朝でも数え直さず、前の結果を出し続ける。"""
     from showroom_keeper import memory
 
     collected = collected[0]
@@ -1451,13 +1468,14 @@ def test_old_analysis_waits_while_memory_is_tight(collected, monkeypatch):
     started = []
     monkeypatch.setattr(research, "_refresh_analysis", lambda *a: started.append(a))
     monkeypatch.setattr(memory, "free_mb", lambda: 100.0)
+    assert not research.base_step(collected, _morning())
     again = research.analyze(collected, [])
     assert again.get("stale") is True and again["analyzed_at"] == first["analyzed_at"] and not started
     assert research.analyze(collected, [], max_age=0)["analyzed_at"] > first["analyzed_at"]  # 「集計し直す」は待って数える
     monkeypatch.setattr(memory, "free_mb", lambda: 1500.0)
     research.forget_analysis()
-    research.analyze(collected, [])
-    assert started  # 空きが戻れば、次に開いた時に数え直す
+    assert research.base_step(collected, _morning())
+    assert started  # 空きが戻れば、朝に数え直す
 
 
 @pytest.mark.parametrize("chunk", [1, 2, 3, 1000])

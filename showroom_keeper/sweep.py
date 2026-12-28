@@ -225,6 +225,8 @@ class Sweeper:
             self.doing = "ルームが集められる量と今月の残り"
         if forecast_log.step(st, now):  # 開催中のイベントの勝敗予想の材料 (1 日 1 回。SHOWROOM には問い合わせない)
             self.doing = "勝敗予想の材料"
+        if research.base_step(self.state_dir, now):  # 分析の土台 (全ギフター分) を朝に 1 日 1 回数え直す (裏のスレッドで。数えるのは数十分)
+            log.info("分析の土台の数え直しを始めました")
         # 登録時期の目印を先にそろえる (その間も、開催中のイベントの推移は 1 時間ごとに残す)
         if not st.meta("anchor_done_at") and (self._next_progress(now) or self._next_signup_anchor(now)):
             return True
