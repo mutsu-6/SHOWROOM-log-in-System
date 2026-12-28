@@ -39,6 +39,9 @@ def test_races_of_live_events_with_blocks_and_reward_line(tmp_path):
         assert r["rooms"][0]["power"] == 5000 and r["rooms"][1]["power"] is None
         assert r["line"]["rank"] == 3 and r["line"]["room_id"] == 10 and r["line"]["gap"] == 100
         assert 0.5 < r["elapsed"] < 0.9 and r["block"] is None
+        assert r["grew"] == 0  # 1 日前の推移が無い時は印を付けない
+        s.add_progress(1, [{"room_id": r, "point": 50 * r} for r in range(1, 9)], now - 86400 - 600)
+        assert forecast.races(s, now)[0]["grew"] == 4  # 1 日で 8 → 12 ルーム
         s.conn.execute("""INSERT INTO event_blocks(event_id, block_id, group_label, label) VALUES (1, 7, 'A', 'A'), (1, 8, 'B', 'B')""")
         s.conn.execute("UPDATE room_events SET block_id = CASE WHEN room_id <= 6 THEN 7 ELSE 8 END WHERE event_id=1")
         rows = forecast.races(s, now)

@@ -9,6 +9,10 @@
 - 上位 TOP の外から 1 位が出た割合 (ABSENT) の分だけ、確率を引く (イベントの初めほど多い)
 - 特典の境目: 今その順位にいるルームが最後まで特典の順位に残った割合を、期間と、すぐ下との差 (その順位の pt に対する割合) ごとに数えた表 (STAY)
 - 確かめた的中 (HIT): 途中の 1 位がそのまま 1 位だった割合。画面に「この時点の予想が当たった割合」として出す
+- 参加ルームが増えている (途中から参加できる) イベントは当たりにくい。12/26 の予想の答え合わせで、終わった時の参加ルームが
+  予想の時より多かった組は 13 組中 4 組しか当たらず、6 組はあとから見えたルームが 1 位だった (全部見えていた組は 59 組中 44 組)。
+  直近 1 日の推移のルームの数が GROW_MIN 以上増えた組に印を付ける (12/26 の予想に当てはめると、印の付く組は 25 組中 14 組、
+  付かない組は 47 組中 34 組が的中。1 回分なので参考)
 - 残弾 (room_power) は参考として並べるだけで、確率には入れない (過去の値が残っておらず確かめていない。forecast_log が毎日ためている)
 
 読むもの: 開催中のイベント (events)、推移の最後の 4 時間 (event_progress を event_id と時刻で)、参加ルーム (room_events を event_id で)、
@@ -33,6 +37,8 @@ HIT = ((0.2, 0.55), (0.36, 0.62), (0.52, 0.68), (0.64, 0.72), (0.77, 0.75), (0.8
 GAPS = (0.05, 0.1, 0.2, 0.35)  # 特典の境目の差の区切り (その順位の pt に対する割合)
 STAY = ((0.52, (0.36, 0.39, 0.51, 0.58, 0.82)), (0.77, (0.43, 0.43, 0.58, 0.69, 0.89)), (1.01, (0.53, 0.58, 0.70, 0.84, 0.93)))
 CASES = 6312  # 確かめた件数
+GROW_WINDOW = 86400  # 参加ルームがこの間に GROW_MIN 以上増えていたら印を付ける
+GROW_MIN = 3
 TTL = 600
 _cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 
@@ -59,6 +65,14 @@ def stay(f: float, inside: int, outside: int) -> float:
     return _pick(STAY, f)[i]
 
 
+def _rooms_before(s: Store, eid: int, at: float) -> int:
+    """at の少し前に残した推移の、ルームの数 (無ければ大きな数を返して「増えた」としない)。"""
+    hit = s.one("SELECT MAX(at) AS at FROM event_progress WHERE event_id=? AND at BETWEEN ? AND ?", (eid, at - 4 * 3600, at))
+    if hit is None or hit["at"] is None:
+        return 10**9
+    return s.scalar("SELECT COUNT(*) FROM event_progress WHERE event_id=? AND at=?", (eid, hit["at"])) or 0
+
+
 def races(s: Store, now: float) -> list[dict[str, Any]]:
     """開催中のイベント (ブロックごと) の勝敗予想。"""
     out: list[dict[str, Any]] = []
@@ -71,6 +85,7 @@ def races(s: Store, now: float) -> list[dict[str, Any]]:
         if not last:
             continue
         f = (now - e["start"]) / (e["end"] - e["start"])
+        grew = len(last) - _rooms_before(s, eid, now - GROW_WINDOW)
         groups: dict[int, list[tuple[int, int, float]]] = {}
         counts: dict[int, int] = {}
         for r in s.all("SELECT room_id, block_id FROM room_events WHERE event_id=?", (eid,)):
@@ -105,7 +120,8 @@ def races(s: Store, now: float) -> list[dict[str, Any]]:
                 line = {"rank": reward, "room_id": members[reward - 1][0], "gap": inside - outside, "stay": stay(f, inside, outside)}
             out.append({"event_id": eid, "name": e["name"], "start": e["start"], "end": e["end"], "ranking": bool(e["show_ranking"]),
                         "block_id": None if bid == -1 else bid, "block": names.get(bid) if bid != -1 else None,
-                        "rooms_total": counts.get(bid, len(members)), "rooms_seen": len(members), "elapsed": f,
+                        "rooms_total": counts.get(bid, len(members)), "rooms_seen": len(members),
+                        "grew": grew if grew >= GROW_MIN else 0, "elapsed": f,
                         "hit": _pick(HIT, f), "at": max(at for _, _, at in top), "reward_rank": reward, "line": line, "rooms": rooms})
     out.sort(key=lambda r: (r["end"], r["rooms"][0]["chance"] if r["rooms"] else 1))
     return out
