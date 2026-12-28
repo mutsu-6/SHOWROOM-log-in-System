@@ -397,6 +397,15 @@ def test_period_ranking_uses_indexes(traced):
     check(traced, run)
 
 
+def test_room_period_ranking_uses_indexes(traced):
+    """ルームの年・月の順位は、room_events を全部読まない。"""
+    def run(d):
+        research.room_period_ranking(d)
+        research.room_period_ranking(d, year="2020")
+        research.room_period_ranking(d, month="2020-06")
+    check(traced, run)
+
+
 def test_news_does_not_read_whole_tables(traced):
     from showroom_keeper import news
 
