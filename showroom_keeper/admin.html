@@ -576,6 +576,7 @@ td a.name-link, td a { word-break: break-word; }
       <a href="#events" data-sub="ongoing">開催中</a>
       <a href="#events/upcoming" data-sub="upcoming">これから</a>
       <a href="#events/ended" data-sub="ended">終わった</a>
+      <a href="#events/forecast" data-sub="forecast">勝敗予想</a>
       <a href="#events/choice" data-sub="choice">見るルームに合うイベント</a>
       <a href="#events/series" data-sub="series">大会</a>
     </nav>
@@ -4091,13 +4092,67 @@ function eventStrength(st) {
   ], st.rooms, { sort: 0, desc: false, phone: [0, 1, 3], limit: 10, csvName: "参加ルームの強さ", rowAttr: (r) => `class="clickable" data-go="#room/${esc(r.key)}"` });
   return h;
 }
+/* ------------------------------------------------------------ 勝敗予想 (forecast.py) */
+const chanceText = (x) => x >= 0.95 ? "95%以上" : x < 0.05 ? "5%未満" : `${Math.round(x * 20) * 5}%`;
+const raceName = (r) => r.block ? `${r.name} [${r.block}]` : r.name;
+function forecastNote(m) {
+  const hit = m.hit.map((h, i) => `${i ? Math.round(m.hit[i - 1].until * 100) : 0}〜${Math.min(100, Math.round(h.until * 100))}% で ${Math.round(h.rate * 100)}%`).join("・");
+  return `<div class="hint" style="margin-top:0">今の pt の差と、期間のどこまで来たかだけで、1 位になる確率を出しています (推移の最後の値。1 時間ごと)。
+    過去のイベント ${num(m.cases)} 件で確かめた、途中の 1 位がそのまま 1 位だった割合は、期間の ${hit} です。
+    ルームの過去の強さや直近の伸びを足しても当たり方は上がらなかったので、入れていません (${esc(m.checked)} に確かめた)。
+    最後の 1 時間の一気投げは読めません。審査で決まる特典は入りません。「残弾」は参考で、確率には入れていません (まだ確かめられていないため)。</div>`;
+}
+function forecastLine(r) {
+  if (!r.line) return r.reward_rank === 1 ? "1 位のみ" : "-";
+  const who = r.rooms.find((x) => x.room_id === r.line.room_id);
+  return `${num(r.line.rank)} 位まで: 今の ${num(r.line.rank)} 位${who ? ` (${esc(who.name)})` : ""}が残る ${Math.round(r.line.stay * 100)}% <span class="uid">差 ${shortNum(r.line.gap)}</span>`;
+}
+async function showForecast(box) {
+  let d;
+  try { d = await api("/api/events?state=forecast"); } catch (e) { box.innerHTML = errorHtml(e); return; }
+  if (page.name !== "events") return;
+  const first = (r) => r.rooms[0] || {}, second = (r) => r.rooms[1];
+  box.innerHTML = forecastNote(d.method) + dataTable("events-forecast", [
+    { label: "イベント", value: (r) => raceName(r), html: (r) => `${eventLink(r.event_id, r.name)}${r.block ? ` <span class="tag">${esc(r.block)}</span>` : ""}${r.ranking ? "" : ' <span class="uid">(順位非公開)</span>'}`, cls: "name" },
+    { label: "終わりまで", num: true, value: (r) => r.end, html: (r) => leftText(r.end) },
+    { label: "1 位の予想", num: true, value: (r) => first(r).chance, html: (r) => `${roomLink(first(r).key, first(r).name)} <b>${chanceText(first(r).chance)}</b>` },
+    { label: "対抗", num: true, value: (r) => second(r) ? second(r).chance : -1, html: (r) => second(r) ? `${roomLink(second(r).key, second(r).name)} ${chanceText(second(r).chance)}` : '<span class="uid">(ほかは 0 pt)</span>' },
+    { label: "1 位と 2 位の差", num: true, value: (r) => second(r) ? first(r).point - second(r).point : null, html: (r) => second(r) ? `${shortNum(first(r).point - second(r).point)} pt` : "-" },
+    { label: "特典の境目", sort: false, value: (r) => r.line ? r.line.stay : null, html: (r) => forecastLine(r) },
+    { label: "この時点の的中", num: true, value: (r) => r.hit, html: (r) => `${Math.round(r.hit * 100)}% <span class="uid">期間の ${Math.round(r.elapsed * 100)}%</span>` },
+    { label: "参加", num: true, value: (r) => r.rooms_total, html: (r) => num(r.rooms_total) },
+  ], d.races, { sort: 1, desc: false, phone: [0, 2, 1], limit: 100, csvName: "勝敗予想",
+    rowAttr: (r) => `class="clickable" data-go="#event/${esc(r.event_id)}"`, empty: "推移を残している開催中のイベントがありません" });
+}
+function eventForecast(d) {
+  if (!d.races.length) return "";
+  return `<h3>勝敗予想 <small class="muted">${tm(d.races[0].at, true)} の pt から</small></h3>${forecastNote(d.method)}` + d.races.map((r, i) =>
+    `${r.block ? `<h4>${esc(r.block)}</h4>` : ""}<div class="hint">特典の境目: ${forecastLine(r)} ・ この時点 (期間の ${Math.round(r.elapsed * 100)}%) の予想が当たった割合 ${Math.round(r.hit * 100)}%</div>`
+    + dataTable(`ep-forecast-${i}`, [
+      { label: "今", num: true, value: (x) => r.rooms.indexOf(x) + 1, html: (x) => `${num(r.rooms.indexOf(x) + 1)} 位` },
+      { label: "ルーム", value: (x) => x.name, html: (x) => roomLink(x.key, x.name), cls: "name" },
+      { label: "1 位になる確率", num: true, value: (x) => x.chance, html: (x) => `<b>${chanceText(x.chance)}</b>` },
+      { label: "pt", num: true, value: (x) => x.point, html: (x) => num(x.point) },
+      { label: "1 位との差", num: true, value: (x) => r.rooms[0].point - x.point, html: (x) => x === r.rooms[0] ? "-" : `${shortNum(r.rooms[0].point - x.point)}` },
+      { label: "残弾 (参考)", num: true, value: (x) => x.power, html: (x) => x.power != null ? `${shortNum(x.power)} <span class="uid">今月の残り ${shortNum(x.left_pt || 0)}</span>` : "-" },
+    ], r.rooms, { sort: 0, desc: false, phone: [1, 2, 4], limit: 8, csvName: `勝敗予想_${raceName(r)}`, rowAttr: (x) => `class="clickable" data-go="#room/${esc(x.key)}"` })).join("");
+}
+async function loadEventForecast(d) {
+  const box = $("#ep-forecast");
+  if (!box) return;
+  let x;
+  try { x = await api(`/api/events?state=forecast&event=${encodeURIComponent(d.event_id)}`); } catch (e) { box.innerHTML = ""; return; }
+  if (page.name !== "event" || String(page.arg) !== String(d.event_id) && page.arg !== d.key) return;
+  box.innerHTML = eventForecast(x);
+}
 const eventLists = {};
 async function showEvents(sub) {
-  sub = ["ongoing", "upcoming", "ended", "choice", "series"].includes(sub) ? sub : "ongoing";
+  sub = ["ongoing", "upcoming", "ended", "forecast", "choice", "series"].includes(sub) ? sub : "ongoing";
   setSub("#ev-tabs", sub);
   $("#ev-view").hidden = sub !== "choice";
   const box = $("#ev-body");
   box.innerHTML = loadingHtml();
+  if (sub === "forecast") return showForecast(box);
   if (sub === "choice") return showEventChoice(box);
   if (sub === "series") return showSeriesList(box);
   let d;
@@ -4317,7 +4372,7 @@ async function showEvent(id) {
       ${tile("貢献ランキング", `${num(d.rankings)} <small>/ ${num(d.room_total)}</small>`, d.rankings_pending ? `取る予定 ${num(d.rankings_pending)} ルーム` : d.state === "ended" ? "取れる分は取りました" : "終わってから取ります", d.rankings_pending ? "warn" : "")}
       ${tile("推移を残した回数", p.times.length ? `${num(p.times.length)} <small>回</small>` : "—", p.times.length ? `${tm(p.times[0], true).slice(0, 11)} から` : "開催中に 1 時間ごとに残します")}
     </div>
-    ${taikaiBox(d)}<div id="ep-chart"></div><div id="ep-trade"></div>${neededPoints(d.needed, d.state)}${eventStrength(d.strength)}${eventDetails(d.details)}`;
+    ${taikaiBox(d)}<div id="ep-chart"></div><div id="ep-trade"></div>${d.state === "ongoing" ? '<div id="ep-forecast"></div>' : ""}${neededPoints(d.needed, d.state)}${eventStrength(d.strength)}${eventDetails(d.details)}`;
   const live = d.state === "ongoing" && d.show_ranking;
   html += `<div class="cols"><div><h3>参加ルームの順位</h3>${eventBlockBar(d)}<div id="ep-rooms-box">${eventRoomsTable(d)}</div></div>
     <div id="ep-contrib-box">${live ? `<h3>貢献者 <small class="muted">今</small></h3>${loadingHtml("SHOWROOM から今の貢献ランキングを読んでいます…")}` : eventContribTable(d)}</div></div>`;
@@ -4327,6 +4382,7 @@ async function showEvent(id) {
     d.blockPick = blockSel.value;
     $("#ep-rooms-box").innerHTML = eventRoomsTable(d);
   });
+  if (d.state === "ongoing") loadEventForecast(d);
   if (live) loadLiveContrib(d);
   const chart = $("#ep-chart");
   if (p.times.length) {
