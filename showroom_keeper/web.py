@@ -535,6 +535,8 @@ class AdminHandler(BaseHTTPRequestHandler):
                     self._json(explore.series_detail(state_dir, q.get("id")))
                 elif url.path == "/api/series":
                     self._json(explore.series_list(state_dir))
+                elif url.path == "/api/events" and q.get("state") == "forecast":
+                    self._json(explore.event_forecast(state_dir, q.get("event")))
                 elif url.path == "/api/events" and q.get("state") == "choice":
                     self._json(explore.event_choice(state_dir, self._support(q)))
                 elif url.path == "/api/events":

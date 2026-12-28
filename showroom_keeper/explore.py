@@ -872,6 +872,16 @@ def event_choice(state_dir: Path, support: list[str]) -> dict[str, Any]:
         return out
 
 
+def event_forecast(state_dir: Path, event_id: Any = None) -> dict[str, Any]:
+    """開催中のイベントの勝敗予想 (forecast.py)。event_id を渡すと、そのイベントの分だけ。"""
+    from . import forecast
+
+    rows = forecast.all_races(state_dir)
+    if event_id not in (None, ""):
+        rows = [r for r in rows if str(r["event_id"]) == str(event_id)]
+    return {"races": rows, "method": forecast.summary()}
+
+
 def _block_view(s: Store, eid: int) -> tuple[list[dict[str, Any]], dict[int, list[int]]]:
     """(ブロックの一覧, {block_id: ポイント順の room_id})。ポイントが 0 の時は公式のブロック順位を使う。"""
     rows = s.all("SELECT block_id, group_label, label FROM event_blocks WHERE event_id=? ORDER BY pos, block_id", (eid,))

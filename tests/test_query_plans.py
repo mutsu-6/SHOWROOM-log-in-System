@@ -630,3 +630,19 @@ def test_forecast_log_reads_by_event_and_room(traced):
         with Store(d) as s:
             forecast_log.record(s, "2026-12-26", NOW)
     check(traced, run)
+
+
+def test_forecast_reads_by_event_and_room(traced):
+    """勝敗予想: 推移は event_id と時刻、参加ルームは event_id、名前・地力・ブロックは主キーで読む。"""
+    from showroom_keeper import forecast
+
+    with Store(traced[0]) as s:
+        s.upsert_events([{"event_id": 9, "name": "開催中", "start": NOW - DAY, "end": NOW + DAY}])
+        s.set_event_rooms(9, [{"room_id": r, "point": r} for r in range(1, 6)], NOW)
+        s.add_progress(9, [{"room_id": r, "point": r} for r in range(1, 6)], NOW - 600)
+        s.conn.execute("UPDATE room_events SET block_id=1 WHERE event_id=9")
+
+    def run(d):
+        with Store(d) as s:
+            assert forecast.races(s, NOW)
+    check(traced, run)
