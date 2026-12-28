@@ -1740,6 +1740,48 @@ def test_period_ranking_by_year_and_month(tmp_path):
     assert research.period_ranking(tmp_path, year="2020") is year
 
 
+def test_room_period_ranking_by_year_and_month(tmp_path):
+    """ルームの年・月の順位は、その期間に終わったイベントのポイント。開催中と、これから先は出さない。"""
+    jan = datetime(2020, 1, 15, 12, tzinfo=JST).timestamp()
+    june = datetime(2020, 6, 15, 12, tzinfo=JST).timestamp()
+    old = datetime(2019, 12, 31, 23, tzinfo=JST).timestamp()
+    future = datetime(2099, 1, 1, tzinfo=JST).timestamp()
+    with Store(tmp_path) as s:
+        s.upsert_rooms([{"room_id": r, "key": f"k{r}", "name": f"部屋{r}"} for r in range(1, 6)], "event", NOW)
+        s.upsert_events([
+            {"event_id": 1, "name": "一月", "start": jan - 86400, "end": jan},
+            {"event_id": 2, "name": "六月", "start": june - 86400, "end": june},
+            {"event_id": 3, "name": "大晦日", "start": old - 86400, "end": old},
+            {"event_id": 4, "name": "未来", "start": future - 86400, "end": future},
+            {"event_id": 5, "name": "開催中", "start": NOW - 86400, "end": NOW + 86400},
+        ])
+        s.set_event_rooms(1, [{"room_id": 1, "point": 100, "rank": 2}, {"room_id": 2, "point": 80, "rank": 3},
+                              {"room_id": 5, "point": 0, "rank": 4}], NOW)
+        s.set_event_rooms(2, [{"room_id": 1, "point": 50, "rank": 2}, {"room_id": 2, "point": 200, "rank": 1},
+                              {"room_id": 3, "point": 10, "rank": 3}], NOW)
+        s.set_event_rooms(3, [{"room_id": 5, "point": 500, "rank": 1}], NOW)
+        s.set_event_rooms(4, [{"room_id": 4, "point": 99999, "rank": 1}], NOW)
+        s.set_event_rooms(5, [{"room_id": 1, "point": 70000, "rank": 1}], NOW)
+    empty = research.room_period_ranking(tmp_path)
+    assert empty["period"] is None and empty["rows"] == []
+    assert 2020 in empty["years"] and 2019 in empty["years"] and 2099 not in empty["years"]
+    assert empty["months"]["2020"] == ["2020-01", "2020-06"]
+    year = research.room_period_ranking(tmp_path, year="2020")
+    assert [(r["room_id"], r["points"], r["events"], r["rank"]) for r in year["rows"]] == [
+        (2, 280, 2, 1), (1, 150, 2, 2), (3, 10, 1, 3)]
+    june_rows = research.room_period_ranking(tmp_path, month="2020-06")
+    assert [(r["room_id"], r["points"]) for r in june_rows["rows"]] == [(2, 200), (1, 50), (3, 10)]
+    jan_rows = research.room_period_ranking(tmp_path, month="2020-01")
+    assert [(r["room_id"], r["points"]) for r in jan_rows["rows"]] == [(1, 100), (2, 80)]
+    old_year = research.room_period_ranking(tmp_path, year="2019")
+    assert [(r["name"], r["points"]) for r in old_year["rows"]] == [("部屋5", 500)]
+    with pytest.raises(ValueError):
+        research.room_period_ranking(tmp_path, year="20")
+    with pytest.raises(ValueError):
+        research.room_period_ranking(tmp_path, month="2020-13")
+    assert research.room_period_ranking(tmp_path, year="2020") is year
+
+
 def test_weekly_numbers_for_the_report(tmp_path):
     """週の数字: 記録の大きさ・.gz の数・取得の結果の内訳を数え、報告に貼る文を作る。30 分は使い回す。"""
     now = time.time()

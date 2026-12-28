@@ -555,7 +555,7 @@ td a.name-link, td a { word-break: break-word; }
   <!-- ルーム -->
   <section data-page="rooms">
     <div class="page-head"><div class="grow"><h2>ルーム</h2>
-      <p class="sub" style="margin:0">ギフターの分かったルームです。名前をクリックすると、そのルームのギフターとイベントの成績を開きます。ほかのルームは上の検索欄で探せます。</p></div></div>
+      <p class="sub" style="margin:0">ルームの順位です。年と月で切り替えられます。名前をクリックすると、そのルームのギフターとイベントの成績を開きます。ほかのルームは上の検索欄で探せます。</p></div></div>
     <nav class="subnav" id="rm-tabs">
       <a href="#rooms" data-sub="list">ギフターの分かったルーム</a>
       <a href="#rooms/profile" data-sub="profile">タイプ・勢い・戦術</a>
@@ -2876,14 +2876,15 @@ function mergeGifters(d, rec) {
   }
   return [...byId.values()];
 }
-function periodFilters(per) {
+function periodFilters(per, period = research.period, yearAttr = "data-ry", monthAttr = "data-rm",
+                       title = "イベントの貢献ポイントを、終わった年で並べる") {
   const years = (per && per.years) || [];
   if (!years.length) return "";
-  const y = periodYear(research.period);
+  const y = periodYear(period);
   const months = y && per.months ? per.months[y] || [] : [];
   const chip = (attr, v, label, on) => `<button type="button" class="fchip ${on ? "active" : ""}" ${attr}="${esc(v)}">${label}</button>`;
-  let html = `<div class="row" style="margin:0 0 8px"><div class="filters grow" title="イベントの貢献ポイントを、終わった年で並べる">${chip("data-ry", "all", "すべての期間", !research.period)}${years.map((n) => chip("data-ry", String(n), `${n}年`, y === String(n))).join("")}</div></div>`;
-  if (y) html += `<div class="row" style="margin:0 0 8px"><div class="filters grow" title="その年の月。合計は、その年に終わったイベントの分">${chip("data-rm", y, "その年の合計", research.period === y)}${months.map((m) => chip("data-rm", m, `${Number(m.slice(5))}月`, research.period === m)).join("")}</div></div>`;
+  let html = `<div class="row" style="margin:0 0 8px"><div class="filters grow" title="${esc(title)}">${chip(yearAttr, "all", "すべての期間", !period)}${years.map((n) => chip(yearAttr, String(n), `${n}年`, y === String(n))).join("")}</div></div>`;
+  if (y) html += `<div class="row" style="margin:0 0 8px"><div class="filters grow" title="その年の月。合計は、その年に終わったイベントの分">${chip(monthAttr, y, "その年の合計", period === y)}${months.map((m) => chip(monthAttr, m, `${Number(m.slice(5))}月`, period === m)).join("")}</div></div>`;
   return html;
 }
 function periodTable(per) {
@@ -3193,19 +3194,39 @@ $("#gp").addEventListener("click", async (ev) => {
 
 
 /* ------------------------------------------------------------ ルーム (一覧) */
-async function showRooms(sub) {
-  sub = ["profile", "heat"].includes(sub) ? sub : "list";
-  setSub("#rm-tabs", sub);
-  if (sub === "profile") return showRoomProfiles();
-  if (sub === "heat") return showHeat("rooms", $("#rm-body"));
-  const box = $("#rm-body");
-  if (!research.data) box.innerHTML = loadingHtml("集計しています…");
-  let d;
-  try { d = research.data || await loadAnalysis(); } catch (e) { box.innerHTML = errorHtml(e); return; }
-  if (page.name !== "rooms" || page.arg === "profile" || page.arg === "heat") return;
-  if (noResearch(d)) { box.innerHTML = NO_RESEARCH; return; }
+const roomPeriod = { period: thisYear(), picked: false, data: null, q: "" };
+const roomPeriodRank = {};  // 年・月のルームの順位 ("" は選べる年と月だけ)
+async function loadRoomPeriod(period) {
+  const key = period || "";
+  const hit = roomPeriodRank[key];
+  if (hit && Date.now() - hit.at < 60000) return hit.data;
+  const q = !key ? "" : key.length === 4 ? `year=${encodeURIComponent(key)}` : `month=${encodeURIComponent(key)}`;
+  const data = await api(`/api/research/room_period${q ? `?${q}` : ""}`);
+  roomPeriodRank[key] = { at: Date.now(), data };
+  return data;
+}
+function roomPeriodTable(per) {
+  const label = per.period.length === 4 ? `${per.period}年` : `${per.period.slice(0, 4)}年${Number(per.period.slice(5))}月`;
+  const q = roomPeriod.q.trim().toLowerCase();
+  const rows = (per.rows || []).filter((r) => !q || String(r.key).toLowerCase() === q || String(r.name).toLowerCase().includes(q));
+  return dataTable("rooms", [
+    { label: "順位", num: true, value: (r) => r.rank, html: (r) => num(r.rank) },
+    { label: "ルーム", value: (r) => r.name, html: (r) => roomLink(r.key, r.name), cls: "name" },
+    { label: "この期間の pt", num: true, value: (r) => r.points, html: (r) => `<b>${num(r.points)}</b>` },
+    { label: "イベント", num: true, value: (r) => r.events, html: (r) => `${num(r.events)} 件` },
+  ], rows, { sort: 2, phone: [0, 1, 2], csvName: `ルーム順位_${label}`, empty: "この期間のイベントのポイントはまだありません",
+    rowAttr: (r) => `class="clickable" data-go="#room/${esc(r.key)}"`,
+    note: `${label}に終わったイベントで、ルームが集めたポイントの多い順 (上位 ${num(per.limit || rows.length)} ルーム)。ギフターの年・月の順位と同じく、イベントが終わった月で数えます` });
+}
+function roomListHtml(d, per) {
   const pct = (x) => `${(x * 100).toFixed(1)}%`;
   let html = `<div class="summary">${stat(num(d.room_count), "ギフターの分かったルーム")}${stat(num(d.gifter_count), "分かったギフター (人)")}</div>${SCOPE_NOTE}`;
+  html += periodFilters(per, roomPeriod.period, "data-rry", "data-rrm", "イベントでルームが集めたポイントを、終わった年で並べる");
+  html += `<div class="row" style="margin:0 0 8px"><input type="search" id="rm-q" class="grow" placeholder="この一覧をルームの名前で絞り込む" value="${esc(roomPeriod.q)}"></div>`;
+  if (roomPeriod.period) {
+    html += per && per.period === roomPeriod.period ? roomPeriodTable(per) : loadingHtml("この期間の順位を読み込んでいます…");
+    return html;
+  }
   html += `<h3>ルームごとのまとめ <small class="muted">分かったポイントの多い順に ${num(d.rooms.length)} ルーム</small></h3>` + dataTable("rooms", [
     { label: "ルーム", value: (r) => r.name, html: (r) => `${roomLink(r.key, r.name)}${r.support ?  ' <span class="tag live">見るルーム</span>' : ""}${d.research_rooms.includes(r.key) ? ' <span class="tag info">調べるルーム</span>' : ""}`, cls: "name" },
     { label: "ギフター", num: true, value: (r) => r.gifters, html: (r) => `${num(r.gifters)} 人` },
@@ -3213,7 +3234,10 @@ async function showRooms(sub) {
     { label: "掛け持ち", num: true, value: (r) => r.multi, html: (r) => `<span title="ほかのルームにも送っているギフター">${num(r.multi)} 人</span>` },
     { label: "イベント", num: true, value: (r) => r.researched ? r.events : null, html: (r) => r.researched ? `${num(r.events)} 件` : "-" },
     { label: "いちばん多いギフター", sort: false, value: (r) => r.top ? r.top.name : "", html: (r) => r.top ? `${gifterLink(r.top.user_id, r.top.name)} <span class="uid">${num(r.top.points)} pt</span>` : "" },
-  ], d.rooms, { sort: 2, limit: 50, total: d.room_count, csvName: "ルーム一覧", rowAttr: (r) => `class="clickable" data-go="#room/${esc(r.key)}"` });
+  ], d.rooms.filter((r) => {
+    const q = roomPeriod.q.trim().toLowerCase();
+    return !q || String(r.key).toLowerCase() === q || String(r.name).toLowerCase().includes(q);
+  }), { sort: 2, limit: 50, total: d.room_count, csvName: "ルーム一覧", rowAttr: (r) => `class="clickable" data-go="#room/${esc(r.key)}"` });
   if (d.mode === "all") {
     html += `<h3>ルーム同士の重なり</h3><div class="hint" style="margin-top:0">同じギフターが送っているルームの組です。重なりが大きいほど、ギフターの好みが近いルームと考えられます (共通のギフターが 2 人以上の組)。</div>` + dataTable("pairs", [
       { label: "ルーム", value: (p) => p.a_name, html: (p) => roomLink(p.a, p.a_name), cls: "name" },
@@ -3230,8 +3254,61 @@ async function showRooms(sub) {
       { label: "誘導の候補", num: true, value: (r) => r.candidates, html: (r) => `${num(r.candidates)} 人` },
     ], d.similar, { sort: 1, csvName: "重なるルーム", empty: "まだありません" });
   }
-  box.innerHTML = html;
+  return html;
 }
+async function showRooms(sub) {
+  sub = ["profile", "heat"].includes(sub) ? sub : "list";
+  setSub("#rm-tabs", sub);
+  if (sub === "profile") return showRoomProfiles();
+  if (sub === "heat") return showHeat("rooms", $("#rm-body"));
+  const box = $("#rm-body");
+  if (!research.data) box.innerHTML = loadingHtml("集計しています…");
+  let d, per = null;
+  try {
+    [d, per] = await Promise.all([research.data || loadAnalysis(), loadRoomPeriod(roomPeriod.period)]);
+  } catch (e) { box.innerHTML = errorHtml(e); return; }
+  if (page.name !== "rooms" || page.arg === "profile" || page.arg === "heat") return;
+  // 開いた時は今年（日本時間）。その年の点数がない時だけ、すべての期間に戻す。押したあとは、その選択のまま
+  if (!roomPeriod.picked) {
+    const years = ((per && per.years) || []).map(String);
+    if (!years.includes(periodYear(roomPeriod.period))) {
+      roomPeriod.period = "";
+      if (per && per.period) { per = await loadRoomPeriod(""); }
+    }
+  }
+  roomPeriod.data = per;
+  if (noResearch(d)) { box.innerHTML = NO_RESEARCH; return; }
+  box.innerHTML = roomListHtml(d, per);
+}
+$("#rm-body").addEventListener("click", (ev) => {
+  const y = ev.target.closest("[data-rry]");
+  if (y) {
+    const next = y.dataset.rry === "all" ? "" : y.dataset.rry;
+    roomPeriod.picked = true;
+    if (next !== roomPeriod.period) { roomPeriod.period = next; delete DT.rooms; showRooms("list"); }
+    return;
+  }
+  const m = ev.target.closest("[data-rrm]");
+  if (m) {
+    roomPeriod.picked = true;
+    if (m.dataset.rrm !== roomPeriod.period) { roomPeriod.period = m.dataset.rrm; delete DT.rooms; showRooms("list"); }
+  }
+});
+$("#rm-body").addEventListener("input", (ev) => {
+  if (ev.target.id !== "rm-q") return;
+  roomPeriod.q = ev.target.value;
+  clearTimeout(roomPeriod.qTimer);
+  roomPeriod.qTimer = setTimeout(() => {
+    const d = research.data, per = roomPeriod.data;
+    if (!d || page.name !== "rooms") return;
+    const box = $("#rm-body [data-dt=rooms]");
+    const tmp = document.createElement("div");
+    tmp.innerHTML = roomListHtml(d, per);
+    const fresh = tmp.querySelector("[data-dt=rooms]");
+    if (box && fresh) box.replaceWith(fresh);
+    else $("#rm-body").innerHTML = tmp.innerHTML;
+  }, 200);
+});
 
 /* ------------------------------------------------------------ ヒートマップ (ルーム・ギフター) */
 // 四角の大きさ = 今の期間のポイント (落ちた人・ルームは前の期間の値)、色 = 前の期間からの増え減り。箱 = 配信ジャンル (かタイプ) / 最推しのルーム

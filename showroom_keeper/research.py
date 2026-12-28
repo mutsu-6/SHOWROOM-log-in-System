@@ -1191,6 +1191,109 @@ def _period_rows(s: Store, raw: list[Any], limit: int) -> list[dict[str, Any]]:
     return out
 
 
+_room_period_cache: dict[Any, tuple[float, dict[str, Any]]] = {}
+
+
+def _period_span(year: str | None, month: str | None) -> tuple[float, float]:
+    """年または月の始まりと終わり (日本時間)。終わりはその次の始まり。"""
+    if month:
+        y, m = int(month[:4]), int(month[5:])
+        start = datetime(y, m, 1, tzinfo=JST)
+        end = datetime(y + (m == 12), 1 if m == 12 else m + 1, 1, tzinfo=JST)
+    else:
+        y = int(year or 0)
+        start = datetime(y, 1, 1, tzinfo=JST)
+        end = datetime(y + 1, 1, 1, tzinfo=JST)
+    return start.timestamp(), end.timestamp()
+
+
+def _room_period_choices(s: Store, now: float) -> dict[str, list[str]]:
+    """ルームのポイントがある、終わったイベントの月。events の終わりの索引と、イベントごとの参加ルームで引く。"""
+    by_year: dict[str, list[str]] = {}
+    first = s.scalar("SELECT MIN(end) FROM events INDEXED BY events_end WHERE end IS NOT NULL AND end<=?",
+                     (now,), default=None)
+    if first is None:
+        return by_year
+    cur = datetime.fromtimestamp(float(first), JST).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    last = datetime.fromtimestamp(now, JST)
+    while cur <= last:
+        nxt = datetime(cur.year + (cur.month == 12), 1 if cur.month == 12 else cur.month + 1, 1, tzinfo=JST)
+        hit = s.scalar("""SELECT 1 FROM events e INDEXED BY events_end
+                          WHERE e.end>=? AND e.end<? AND e.end<=?
+                            AND EXISTS (SELECT 1 FROM room_events re INDEXED BY room_events_event
+                                        WHERE re.event_id=e.event_id AND re.point>0)
+                          LIMIT 1""", (cur.timestamp(), nxt.timestamp(), now), default=None)
+        if hit:
+            ym = cur.strftime("%Y-%m")
+            by_year.setdefault(ym[:4], []).append(ym)
+        cur = nxt
+    return by_year
+
+
+def _room_period_rows(s: Store, start: float, end: float, now: float, limit: int) -> list[dict[str, Any]]:
+    """その期間に終わったイベントの、ルームのポイントの合計。開催中と、まだ終わっていない分は入れない。"""
+    ids = [int(r[0]) for r in s.all("""SELECT event_id FROM events INDEXED BY events_end
+                                       WHERE end>=? AND end<? AND end<=?""", (start, end, now))]
+    totals: dict[int, list[int]] = {}
+    for part in _chunks(ids, 400):
+        marks = ",".join("?" * len(part))
+        for r in s.all(f"""SELECT room_id, SUM(point) AS points, COUNT(*) AS events
+                           FROM room_events INDEXED BY room_events_event
+                           WHERE event_id IN ({marks}) AND point>0
+                           GROUP BY room_id""", part):
+            cur = totals.setdefault(int(r["room_id"]), [0, 0])
+            cur[0] += int(r["points"] or 0)
+            cur[1] += int(r["events"] or 0)
+    ranked = sorted(totals.items(), key=lambda kv: (-kv[1][0], kv[0]))[:limit]
+    names: dict[int, tuple[str, str]] = {}
+    for part in _chunks([rid for rid, _ in ranked]):
+        marks = ",".join("?" * len(part))
+        for r in s.all(f"SELECT room_id, key, name FROM rooms WHERE room_id IN ({marks})", part):
+            key = r["key"] or str(r["room_id"])
+            names[int(r["room_id"])] = (key, r["name"] or key)
+    out = []
+    for i, (rid, (points, events)) in enumerate(ranked, 1):
+        key, name = names.get(rid) or (str(rid), str(rid))
+        out.append({"rank": i, "room_id": rid, "key": key, "name": name, "points": points, "events": events})
+    return out
+
+
+def room_period_ranking(state_dir: Path, year: str | None = None, month: str | None = None,
+                        limit: int = PERIOD_LIMIT) -> dict[str, Any]:
+    """ルームの順位を、年または月で出す。
+
+    点数は、その期間に終わったイベントでルームが集めたポイント (room_events.point)。
+    ギフターの年・月の順位と同じく、イベントが終わった月 (日本時間) で数える。
+    年を選ぶとその年の合計、月を選ぶとその月だけ。何も選ばなければ、選べる年と月だけ返す。
+    """
+    if month:
+        if not _period_ok(month, True):
+            raise ValueError("月は 2026-12 のように指定してください")
+        year = None
+    elif year and not _period_ok(year, False):
+        raise ValueError("年は 2026 のように指定してください")
+    limit = max(1, min(500, int(limit)))
+    key = (str(Path(state_dir).resolve()), year, month, limit)
+    hit = _room_period_cache.get(key)
+    if hit and time.time() - hit[0] < PERIOD_TTL:
+        return hit[1]
+    now = time.time()
+    with Store(state_dir) as s:
+        by_year = _room_period_choices(s, now)
+        rows: list[dict[str, Any]] = []
+        period = month or year
+        if period:
+            start, end = _period_span(year, month)
+            rows = _room_period_rows(s, start, end, now, limit)
+    out = {"years": [int(y) for y in sorted(by_year, reverse=True)],
+           "months": {y: sorted(ms) for y, ms in by_year.items()},
+           "period": period, "rows": rows, "limit": limit, "at": time.time()}
+    if len(_room_period_cache) > 50:
+        _room_period_cache.clear()
+    _room_period_cache[key] = (time.time(), out)
+    return out
+
+
 def analyze(state_dir: Path, support: list[str], limit: int = 300, max_age: float = ANALYSIS_TTL) -> dict[str, Any]:
     """集めた情報をギフターとルームの両方から分析する。
 
