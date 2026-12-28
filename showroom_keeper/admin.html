@@ -4094,14 +4094,13 @@ function eventStrength(st) {
 }
 /* ------------------------------------------------------------ 勝敗予想 (forecast.py) */
 const chanceText = (x) => x >= 0.95 ? "95%以上" : x < 0.05 ? "5%未満" : `${Math.round(x * 20) * 5}%`;
-const unseenTag = (r) => r.unseen ? ` <span class="tag warn" title="参加ルームの一覧では pt があるのに、推移を残していないルームがあります。そこから 1 位が出ても見えないので、当たりにくい組です">推移の無いルーム ${num(r.unseen)}</span>` : "";
 const raceName = (r) => r.block ? `${r.name} [${r.block}]` : r.name;
 function forecastNote(m) {
   const hit = m.hit.map((h, i) => `${i ? Math.round(m.hit[i - 1].until * 100) : 0}〜${Math.min(100, Math.round(h.until * 100))}% で ${Math.round(h.rate * 100)}%`).join("・");
   return `<div class="hint" style="margin-top:0">今の pt の差と、期間のどこまで来たかだけで、1 位になる確率を出しています (推移の最後の値。1 時間ごと)。
     過去のイベント ${num(m.cases)} 件で確かめた、途中の 1 位がそのまま 1 位だった割合は、期間の ${hit} です。
     ルームの過去の強さや直近の伸びを足しても当たり方は上がらなかったので、入れていません (${esc(m.checked)} に確かめた)。
-    最後の 1 時間の一気投げは読めません。「推移の無いルーム」の印がある組は、推移を残していないルームから 1 位が出ても見えないので、当たりにくくなります (12/26 の予想では、印の無い組は 59 組中 44 組、印のある組は 13 組中 4 組が的中)。審査で決まる特典は入りません。「残弾」は参考で、確率には入れていません (まだ確かめられていないため)。</div>`;
+    最後の 1 時間の一気投げは読めません。審査で決まる特典は入りません。「残弾」は参考で、確率には入れていません (まだ確かめられていないため)。</div>`;
 }
 function forecastLine(r) {
   if (!r.line) return r.reward_rank === 1 ? "1 位のみ" : "-";
@@ -4116,7 +4115,7 @@ async function showForecast(box) {
   box.innerHTML = forecastNote(d.method) + dataTable("events-forecast", [
     { label: "イベント", value: (r) => raceName(r), html: (r) => `${eventLink(r.event_id, r.name)}${r.block ? ` <span class="tag">${esc(r.block)}</span>` : ""}${r.ranking ? "" : ' <span class="uid">(順位非公開)</span>'}`, cls: "name" },
     { label: "終わりまで", num: true, value: (r) => r.end, html: (r) => leftText(r.end) },
-    { label: "1 位の予想", num: true, value: (r) => first(r).chance, html: (r) => `${roomLink(first(r).key, first(r).name)} <b>${chanceText(first(r).chance)}</b>${unseenTag(r)}` },
+    { label: "1 位の予想", num: true, value: (r) => first(r).chance, html: (r) => `${roomLink(first(r).key, first(r).name)} <b>${chanceText(first(r).chance)}</b>` },
     { label: "対抗", num: true, value: (r) => second(r) ? second(r).chance : -1, html: (r) => second(r) ? `${roomLink(second(r).key, second(r).name)} ${chanceText(second(r).chance)}` : '<span class="uid">(ほかは 0 pt)</span>' },
     { label: "1 位と 2 位の差", num: true, value: (r) => second(r) ? first(r).point - second(r).point : null, html: (r) => second(r) ? `${shortNum(first(r).point - second(r).point)} pt` : "-" },
     { label: "特典の境目", sort: false, value: (r) => r.line ? r.line.stay : null, html: (r) => forecastLine(r) },
@@ -4128,7 +4127,7 @@ async function showForecast(box) {
 function eventForecast(d) {
   if (!d.races.length) return "";
   return `<h3>勝敗予想 <small class="muted">${tm(d.races[0].at, true)} の pt から</small></h3>${forecastNote(d.method)}` + d.races.map((r, i) =>
-    `${r.block ? `<h4>${esc(r.block)}</h4>` : ""}<div class="hint">${r.unseen ? `${unseenTag(r)} 推移の無いルームから 1 位が出ても見えないので、当たりにくい組です ・ ` : ""}特典の境目: ${forecastLine(r)} ・ この時点 (期間の ${Math.round(r.elapsed * 100)}%) の予想が当たった割合 ${Math.round(r.hit * 100)}%</div>`
+    `${r.block ? `<h4>${esc(r.block)}</h4>` : ""}<div class="hint">特典の境目: ${forecastLine(r)} ・ この時点 (期間の ${Math.round(r.elapsed * 100)}%) の予想が当たった割合 ${Math.round(r.hit * 100)}%</div>`
     + dataTable(`ep-forecast-${i}`, [
       { label: "今", num: true, value: (x) => r.rooms.indexOf(x) + 1, html: (x) => `${num(r.rooms.indexOf(x) + 1)} 位` },
       { label: "ルーム", value: (x) => x.name, html: (x) => roomLink(x.key, x.name), cls: "name" },
