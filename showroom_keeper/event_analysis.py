@@ -369,8 +369,60 @@ def event_choice(s: Store, focus: list[int], now: float | None = None) -> dict[s
 # ------------------------------------------------------------------ イベントの API の遅れ
 LAG_DAYS = 7  # 遅れを測った記録を見る日数
 LAG_RATE_WINDOW = 600  # 伸びの速さを見る、前後のリアルタイム通信のポイントの幅 (秒)
-LAG_TTL = 3600
-_lag: dict[str, tuple[float, dict[str, Any]]] = {}
+LAG_TTL = 6 * 3600  # 数え直す間隔 (秒)。7 日分の統計なので、何時間かに 1 回で足りる (2026-12-28 に 1 時間から延ばした)
+LAG_FILE = "api_lag.json"  # 結果を残すファイル (cache の中。起動し直したあとも、すぐ出せるように)
+_lag: dict[str, tuple[float, dict[str, Any] | None]] = {}
+_lag_running: set[str] = set()
+_lag_guard = threading.Lock()
+
+
+def api_lag_soon(state_dir: Any, now: float | None = None) -> dict[str, Any] | None:
+    """画面用の api_lag: 前に数えた結果をすぐ返し、古ければ裏で数え直す (ページを待たせない)。
+
+    api_lag は記録したルームの live_events のファイルを全部読む (サーバーで 2,600 ファイル・数十 MB。2026-12-28)。
+    前はホームを開いた人がそれを待っていた。まだ一度も数えていなければ None (画面には出さない)。
+    """
+    import json
+    from pathlib import Path
+
+    now = time.time() if now is None else now
+    key = str(state_dir)
+    hit = _lag.get(key)
+    if hit is None:
+        try:
+            saved = json.loads((Path(state_dir) / "cache" / LAG_FILE).read_text(encoding="utf-8"))
+            hit = _lag[key] = (float(saved["at"]), saved.get("lag"))
+        except (OSError, ValueError, KeyError, TypeError):
+            hit = None
+    if hit is None or now - hit[0] >= LAG_TTL:
+        with _lag_guard:
+            start = key not in _lag_running
+            _lag_running.add(key)
+        if start:
+            threading.Thread(target=_lag_behind, args=(state_dir,), name="api-lag", daemon=True).start()
+    return hit[1] if hit is not None else None
+
+
+def _lag_behind(state_dir: Any) -> None:
+    import json
+    from pathlib import Path
+
+    try:
+        now = time.time()
+        _lag.pop(str(state_dir), None)  # 使い回さず数え直す
+        out = api_lag(state_dir, now)
+        folder = Path(state_dir) / "cache"
+        folder.mkdir(parents=True, exist_ok=True)
+        tmp = folder / (LAG_FILE + ".tmp")
+        tmp.write_text(json.dumps({"at": now, "lag": out}), encoding="utf-8")
+        tmp.replace(folder / LAG_FILE)
+    except Exception as e:  # noqa: BLE001 - 数えられなくても、前の結果を出し続ける
+        import logging
+
+        logging.getLogger(__name__).warning("イベントの API の遅れを数えられませんでした: %s", e)
+    finally:
+        with _lag_guard:
+            _lag_running.discard(str(state_dir))
 
 
 def api_lag(state_dir: Any, now: float | None = None) -> dict[str, Any] | None:
@@ -389,8 +441,14 @@ def api_lag(state_dir: Any, now: float | None = None) -> dict[str, Any] | None:
         return hit[1]
     folder = live_events.event_dir(Path(state_dir))
     pts, secs, behind, n = [], [], 0, 0
+    since = now - LAG_DAYS * 86400
     for path in folder.glob("*.jsonl") if folder.is_dir() else []:
-        evs = live_events.load(Path(state_dir), path.stem, now - LAG_DAYS * 86400)
+        try:  # 7 日より前から書き足していないルームは読まない (しまった月の分も、それより古い)
+            if path.stat().st_mtime < min(since, time.time() - LAG_DAYS * 86400):
+                continue
+        except OSError:
+            continue
+        evs = live_events.load(Path(state_dir), path.stem, since)
         p5: dict[Any, list[tuple[float, float]]] = {}
         for e in evs:
             if e.get("kind") == "p5" and e.get("p") is not None:
