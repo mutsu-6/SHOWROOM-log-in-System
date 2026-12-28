@@ -9,6 +9,8 @@
 - 上位 TOP の外から 1 位が出た割合 (ABSENT) の分だけ、確率を引く (イベントの初めほど多い)
 - 特典の境目: 今その順位にいるルームが最後まで特典の順位に残った割合を、期間と、すぐ下との差 (その順位の pt に対する割合) ごとに数えた表 (STAY)
 - 確かめた的中 (HIT): 途中の 1 位がそのまま 1 位だった割合。画面に「この時点の予想が当たった割合」として出す
+- 推移に無いルーム (unseen) がある組は当たりにくい (12/26 の予想の答え合わせで、全部見えていた組は 59 組中 44 組的中、
+  見えていないルームがあった組は 13 組中 4 組で、6 組は見えていないルームが 1 位だった)。画面で印を付ける
 - 残弾 (room_power) は参考として並べるだけで、確率には入れない (過去の値が残っておらず確かめていない。forecast_log が毎日ためている)
 
 読むもの: 開催中のイベント (events)、推移の最後の 4 時間 (event_progress を event_id と時刻で)、参加ルーム (room_events を event_id で)、
@@ -73,12 +75,15 @@ def races(s: Store, now: float) -> list[dict[str, Any]]:
         f = (now - e["start"]) / (e["end"] - e["start"])
         groups: dict[int, list[tuple[int, int, float]]] = {}
         counts: dict[int, int] = {}
-        for r in s.all("SELECT room_id, block_id FROM room_events WHERE event_id=?", (eid,)):
+        unseen: dict[int, int] = {}
+        for r in s.all("SELECT room_id, block_id, point FROM room_events WHERE event_id=?", (eid,)):
             bid = r["block_id"] if r["block_id"] is not None else -1
             counts[bid] = counts.get(bid, 0) + 1
             hit = last.get(r["room_id"])
             if hit is not None:
                 groups.setdefault(bid, []).append((r["room_id"], hit[1], hit[0]))
+            elif r["point"]:  # 参加ルームの一覧では pt があるのに、推移に無い (1 位がここから出ても見えない)
+                unseen[bid] = unseen.get(bid, 0) + 1
         if len(groups) > 1:  # ブロックのあるイベントで、ブロックの分からないルームは数えない
             groups.pop(-1, None)
         names = {}
@@ -105,7 +110,8 @@ def races(s: Store, now: float) -> list[dict[str, Any]]:
                 line = {"rank": reward, "room_id": members[reward - 1][0], "gap": inside - outside, "stay": stay(f, inside, outside)}
             out.append({"event_id": eid, "name": e["name"], "start": e["start"], "end": e["end"], "ranking": bool(e["show_ranking"]),
                         "block_id": None if bid == -1 else bid, "block": names.get(bid) if bid != -1 else None,
-                        "rooms_total": counts.get(bid, len(members)), "rooms_seen": len(members), "elapsed": f,
+                        "rooms_total": counts.get(bid, len(members)), "rooms_seen": len(members),
+                        "unseen": unseen.get(bid, 0), "elapsed": f,
                         "hit": _pick(HIT, f), "at": max(at for _, _, at in top), "reward_rank": reward, "line": line, "rooms": rooms})
     out.sort(key=lambda r: (r["end"], r["rooms"][0]["chance"] if r["rooms"] else 1))
     return out
