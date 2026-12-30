@@ -1097,7 +1097,7 @@ function roomCard(r) {
     <div class="card-head">
       <div style="min-width:0">
         <div class="card-title">${esc(r.name || r.key)}</div>
-        <div class="card-key"><a href="${roomUrl(r.key)}" target="_blank" rel="noopener noreferrer">${esc(r.key)} ↗</a></div>
+        <div class="card-key"><a href="${roomUrl(r.key)}" target="_blank" rel="noopener noreferrer">${esc(r.key)} ↗</a> ・ <a href="/timeline?key=${encodeURIComponent(r.key)}">リアルタイムで見る</a></div>
       </div>
       ${stateBadge(r)}
     </div>
@@ -1106,7 +1106,6 @@ function roomCard(r) {
     <div class="card-foot">
       ${r.started_at && live ? `<span>${tm(r.started_at, true)} 開始</span>` : ""}
       <span class="spacer"></span>
-      <a class="btn small" href="/timeline?key=${encodeURIComponent(r.key)}" style="color:inherit;text-decoration:none">タイムライン</a>
       <button class="btn small" data-act="comment" data-room="${esc(r.key)}" ${w.can_comment ? "" : "disabled"} title="${w.can_comment ? "" : "配信中のページが開いている時に使えます"}">コメント</button>
       <button class="btn small" data-act="gifts" data-room="${esc(r.key)}">ギフト</button>
     </div>

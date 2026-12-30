@@ -224,8 +224,8 @@ const TL = (() => {
     if (t === 101) return { k: "end", at };
     if (t === 8) return { k: "telop", text: String(d.telop || "") };
     let text = "";
-    if (t === 18) text = d.m || "";
-    else if (t === 1001) text = d.message || "";
+    if (typeof d.m === "string" && d.m) text = d.m;
+    else if (typeof d.message === "string" && d.message) text = d.message;
     else if (typeof d.d_ja === "string" && !d.d_ja.includes("通常演出")) text = d.d_ja;
     return text ? { ...base, k: "n", text: String(text) } : null;
   }
@@ -311,7 +311,7 @@ const TL = (() => {
           if (e.u) this.user({ u: e.u, name: this.users.get(e.u)?.name || e.text.slice(0, v.index) }).visit = n;
         } else if (lv) {
           if (e.u) this.user({ u: e.u, name: this.users.get(e.u)?.name || e.text.slice(0, lv.index).replace(/の$/, "") }).lv = Number(lv[1]);
-        } else if (/フォローしました/.test(e.text)) this.c.follow++;
+        } else if (/フォロー/.test(e.text)) this.c.follow++;
       }
       this.items.push(it);
       if (this.items.length > MAX_ROWS) this.items.splice(0, this.items.length - MAX_ROWS);
@@ -390,6 +390,7 @@ function span(sec) {
   const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
   return h ? `${h}時間${m}分` : `${m}分${String(s).padStart(2, "0")}秒`;
 }
+const left = (sec) => sec >= 86400 ? `${Math.floor(sec / 86400)}日${Math.floor(sec % 86400 / 3600)}時間` : span(sec);
 let skew = 0;
 const now = () => Date.now() / 1000 + skew;
 async function api(path) {
@@ -500,6 +501,7 @@ function start(r) {
       s.catalog = d.gifts; s.event = d.event;
       if (d.failed.includes("gifts")) miss.push("ギフトの一覧");
       if (d.failed.includes("event")) miss.push("イベントの情報");
+      if (s === S && s.event) { if (s.event.point != null) evPoint = evFirst = s.event.point; drawEvent(); }
     } catch (e) { miss.push("ギフトの一覧とイベントの情報"); }
     try {
       const h = await api(`/api/timeline/history?id=${r.id}`);
@@ -508,7 +510,6 @@ function start(r) {
     } catch (e) { miss.push("直前のコメントとギフト"); }
     if (s !== S) return;
     lastFill = Date.now();
-    if (s.event && s.event.point != null) evPoint = evFirst = s.event.point;
     if (miss.length) setNote(`${miss.join("・")}を読めませんでした。届いた分はそのまま表示します。`);
     flush(); drawEvent(); drawAll();
   })();
@@ -690,7 +691,7 @@ function drawEvent() {
   const gain = evPoint != null && evFirst != null ? evPoint - evFirst : 0;
   box.innerHTML = `<span class="pill ok">イベント</span>${v ? `<a href="/#event/${v.id}" target="_blank" rel="noopener">${esc(v.name)}</a>` : ""}
     ${evPoint != null ? `<span class="pt">${num(evPoint)}pt</span>` : ""}${gain > 0 ? `<span class="small">開いてから +${num(gain)}pt</span>` : ""}
-    ${v && v.rank ? `<span class="small muted" title="開いた時の順位">${num(v.rank)} 位 (開いた時)</span>` : ""}${v && v.end ? `<span class="small muted">残り ${span(v.end - now())}</span>` : ""}`;
+    ${v && v.rank ? `<span class="small muted" title="開いた時の順位">${num(v.rank)} 位 (開いた時)</span>` : ""}${v && v.end ? `<span class="small muted">残り ${left(v.end - now())}</span>` : ""}`;
 }
 
 function drawStats() {
