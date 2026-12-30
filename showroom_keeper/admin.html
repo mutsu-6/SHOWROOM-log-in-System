@@ -590,7 +590,8 @@ td a.name-link, td a { word-break: break-word; }
   <!-- ライブ (視聴・ギフトの記録・コメント) -->
   <section data-page="live">
     <div class="page-head"><div class="grow"><h2>ライブ</h2>
-      <p class="sub" style="margin:0">視聴しているルームと、このシステムで記録したギフトです。</p></div></div>
+      <p class="sub" style="margin:0">視聴しているルームと、このシステムで記録したギフトです。</p></div>
+      <a class="btn primary" href="/timeline" style="text-decoration:none">リアルタイムで見る</a></div>
     <nav class="subnav" id="lv-tabs">
       <a href="#live" data-sub="watch">視聴中</a>
       <a href="#live/gifts" data-sub="gifts">記録したギフト</a>
@@ -1105,6 +1106,7 @@ function roomCard(r) {
     <div class="card-foot">
       ${r.started_at && live ? `<span>${tm(r.started_at, true)} 開始</span>` : ""}
       <span class="spacer"></span>
+      <a class="btn small" href="/timeline?key=${encodeURIComponent(r.key)}" style="color:inherit;text-decoration:none">タイムライン</a>
       <button class="btn small" data-act="comment" data-room="${esc(r.key)}" ${w.can_comment ? "" : "disabled"} title="${w.can_comment ? "" : "配信中のページが開いている時に使えます"}">コメント</button>
       <button class="btn small" data-act="gifts" data-room="${esc(r.key)}">ギフト</button>
     </div>
@@ -4050,7 +4052,7 @@ async function showRoom(key) {
   try { [d] = await Promise.all([api(`/api/room?room=${encodeURIComponent(key)}`), loadAcc()]); } catch (e) { box.innerHTML = errorHtml(e); return; }
   if (page.name !== "room" || page.arg !== key) return;
   const crumb = `<div class="crumb"><a href="#rooms">ルーム</a> ›</div>`;
-  const recordBtn = `<button class="btn small" data-recorded-room="${esc(key)}">記録したギフトを見る</button>`;
+  const recordBtn = `<a class="btn small" href="/timeline?${d.found && d.room_id ? `id=${encodeURIComponent(d.room_id)}` : `key=${encodeURIComponent(key)}`}" style="color:inherit;text-decoration:none">リアルタイムで見る</a><button class="btn small" data-recorded-room="${esc(key)}">記録したギフトを見る</button>`;
   if (!d.found) {
     box.innerHTML = `${crumb}<h2>${esc(roomName(key))}</h2><div class="empty">このルームの情報はまだ集めていません。<br>
       <a href="${roomUrl(key)}" target="_blank" rel="noopener noreferrer">SHOWROOM で開く ↗</a></div><div class="row" style="margin-top:10px">${recordBtn}</div>`;

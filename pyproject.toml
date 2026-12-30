@@ -12,7 +12,7 @@ showroom-keeper = "showroom_keeper.cli:main"
 packages = ["showroom_keeper"]
 
 [tool.setuptools.package-data]
-showroom_keeper = ["admin.html"]
+showroom_keeper = ["admin.html", "timeline.html"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

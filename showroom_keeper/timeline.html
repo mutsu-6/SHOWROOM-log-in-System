@@ -1,0 +1,774 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>リアルタイム | SHOWROOM Analytics</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --bg: #f5f6f8; --panel: #ffffff; --panel2: #f0f2f5; --text: #1d2330; --muted: #667085; --line: #e3e6ec;
+  --accent: #e5484d; --accent-soft: #fdecec; --ok: #18794e; --ok-soft: #e6f6ee; --warn: #b4580f; --warn-soft: #fdf1e3;
+  --info: #2f5bd3; --info-soft: #e9efff; --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08); --radius: 12px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12151b; --panel: #1b1f27; --panel2: #232833; --text: #e7eaf0; --muted: #98a2b3; --line: #2c3240;
+    --accent: #ff6369; --accent-soft: #3a1d20; --ok: #4cc38a; --ok-soft: #15291f; --warn: #f1a10d; --warn-soft: #33260f;
+    --info: #8aa8ff; --info-soft: #1c2440; --shadow: none;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+body { font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", Meiryo, sans-serif; }
+button, input, select { font: inherit; color: inherit; }
+a { color: var(--info); text-decoration: none; }
+a:hover { text-decoration: underline; }
+header { background: var(--panel); border-bottom: 1px solid var(--line); }
+.bar { max-width: 1280px; margin: 0 auto; padding: 10px 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.brand { font-weight: 700; font-size: 16px; display: flex; align-items: center; gap: 8px; color: var(--text); }
+.brand .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.bar .right { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+main { max-width: 1280px; margin: 0 auto; padding: 16px 16px 60px; }
+h1 { font-size: 18px; margin: 0; word-break: break-word; }
+h2 { font-size: 15px; margin: 20px 0 8px; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.grow { flex: 1 1 220px; min-width: 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 14px; }
+.btn { border: 1px solid var(--line); background: var(--panel); border-radius: 9px; padding: 6px 13px; cursor: pointer; font-weight: 600; color: var(--text); white-space: nowrap; }
+.btn:hover { background: var(--panel2); text-decoration: none; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.sm { padding: 3px 10px; font-size: 12px; }
+input[type=text], input[type=search], select { border: 1px solid var(--line); background: var(--panel); border-radius: 9px; padding: 6px 10px; min-width: 0; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--panel2); color: var(--muted); white-space: nowrap; }
+.pill.live { background: var(--accent-soft); color: var(--accent); }
+.pill.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pulse 1.6s infinite; }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+@keyframes pulse { 50% { opacity: .35; } }
+.note { background: var(--warn-soft); color: var(--warn); border-radius: 9px; padding: 8px 12px; margin: 10px 0; }
+.empty { color: var(--muted); text-align: center; padding: 28px 12px; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 4px 12px; font-size: 13px; color: var(--text); cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip:hover { text-decoration: none; border-color: var(--muted); }
+.chip.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+.chip .lv { color: var(--accent); font-weight: 700; margin-right: 4px; }
+.rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; margin-top: 12px; }
+.room { display: flex; gap: 10px; align-items: center; padding: 10px; color: var(--text); min-width: 0; }
+.room:hover { text-decoration: none; border-color: var(--accent); }
+.room img, .ph { width: 52px; height: 52px; border-radius: 10px; object-fit: cover; background: var(--panel2); flex: none; }
+.room .t { min-width: 0; }
+.room b, .room span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.head { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.head img { width: 56px; height: 56px; border-radius: 10px; object-fit: cover; background: var(--panel2); }
+.ev { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: baseline; }
+.ev .pt { font-size: 18px; font-weight: 700; color: var(--ok); font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 8px; margin: 12px 0; }
+.stat { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; min-width: 0; }
+.stat .l { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat .v { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.stat .v small { font-size: 11px; color: var(--muted); font-weight: 500; }
+.tools { display: flex; gap: 8px 14px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; font-size: 13px; }
+.tools label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; white-space: nowrap; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.seg button { border: 0; background: var(--panel); padding: 4px 11px; cursor: pointer; font-weight: 600; }
+.seg button.on { background: var(--text); color: var(--bg); }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; align-items: start; }
+.feeds { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
+.feeds.split { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.feed { padding: 0; overflow: hidden; }
+.feed h3 { margin: 0; padding: 8px 12px; font-size: 13px; background: var(--panel2); }
+.feeds.split .list { max-height: 78vh; overflow-y: auto; }
+.it { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 2px 10px; padding: 7px 12px; border-bottom: 1px solid var(--line); cursor: default; }
+.it.g { background: color-mix(in srgb, var(--warn-soft) 55%, transparent); }
+.it.g.free { background: transparent; }
+.it.marked { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+.it.new { animation: flash 1.5s; }
+@keyframes flash { from { background: var(--info-soft); } }
+.av { width: 36px; height: 36px; object-fit: contain; grid-row: span 2; }
+.who { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; min-width: 0; font-size: 13px; }
+.who button { border: 0; background: none; padding: 0; color: var(--accent); font-weight: 700; cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+.who button:hover { text-decoration: underline; }
+.tag { font-size: 11px; background: var(--panel2); color: var(--muted); border-radius: 5px; padding: 0 5px; white-space: nowrap; }
+.tag.fan { background: var(--info-soft); color: var(--info); }
+.when { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.body { grid-column: 2 / 4; overflow-wrap: anywhere; white-space: pre-wrap; font-weight: 500; }
+.gift { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; white-space: normal; }
+.gift img { width: 28px; height: 28px; object-fit: contain; }
+.gift .p { color: var(--warn); font-weight: 700; font-variant-numeric: tabular-nums; }
+.gift .f { font-size: 11px; color: var(--muted); font-weight: 400; }
+.it.n { grid-template-columns: minmax(0, 1fr) auto; padding: 4px 12px; font-size: 12.5px; color: var(--muted); }
+.it.n .body { grid-column: 1; grid-row: 1; font-weight: 500; }
+.it.n .body b { color: var(--info); }
+.it.n.other .body { color: var(--info); }
+.it.n button { border: 0; background: none; padding: 0; cursor: pointer; text-align: left; color: inherit; overflow-wrap: anywhere; }
+.side { position: sticky; top: 10px; max-height: calc(100vh - 20px); overflow-y: auto; padding: 12px; }
+.side h2 { margin: 0 0 6px; }
+.rank { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 6px; width: 100%; border: 0; border-bottom: 1px solid var(--line); background: none; padding: 5px 2px; text-align: left; cursor: pointer; font-size: 13px; }
+.rank:hover, .rank.on { background: var(--panel2); }
+.rank span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank span:last-child { font-variant-numeric: tabular-nums; font-weight: 600; }
+.person { background: var(--info-soft); border-radius: 9px; padding: 8px 12px; margin-bottom: 10px; }
+details.help { margin-top: 14px; color: var(--muted); font-size: 12.5px; }
+details.help summary { cursor: pointer; }
+@media (max-width: 900px) {
+  .layout, .feeds.split { grid-template-columns: minmax(0, 1fr); }
+  .side { position: static; max-height: 320px; }
+  .feeds.split .list { max-height: 45vh; }
+  main { padding: 12px 10px 40px; }
+  .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .stat .v { font-size: 15px; }
+}
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <a class="brand" href="/#live"><span class="dot"></span>SHOWROOM Analytics</a>
+  <span class="muted">リアルタイム</span>
+  <div class="right"><a class="btn sm" href="/timeline" id="to-list" hidden>ルームを選び直す</a><a class="btn sm" href="/#live">管理画面へ戻る</a></div>
+</div></header>
+<main>
+  <section id="pick" hidden>
+    <h1>配信中のコメントとギフトを見る</h1>
+    <p class="muted" style="margin:4px 0 12px">ルームを選ぶと、コメントとギフトが届いた順に流れます。受け取るのはこのブラウザで、サーバーには保存しません。</p>
+    <form class="row" id="open-form">
+      <input type="text" id="open-q" class="grow" autocomplete="off" placeholder="ルームの URL・room_url_key・ルーム番号" aria-label="開くルーム">
+      <button class="btn primary">開く</button>
+    </form>
+    <div id="recent-box" hidden><h2>最近見たルーム</h2><div class="chips" id="recent"></div></div>
+    <div id="mine-box" hidden><h2>設定してあるルーム</h2><div class="chips" id="mine"></div></div>
+    <h2>配信中のルーム <span class="pill" id="live-n">…</span></h2>
+    <div class="row">
+      <input type="search" id="find" class="grow" placeholder="ルーム名・テロップで絞る" aria-label="配信中のルームを絞る">
+      <select id="genre" aria-label="ジャンル"><option value="">すべてのジャンル</option></select>
+      <select id="order" aria-label="並び順"><option value="">人気順</option><option value="new">始まったのが新しい順</option></select>
+    </div>
+    <div class="note" id="list-note" hidden></div>
+    <div class="rooms" id="rooms"><div class="empty">読み込み中…</div></div>
+    <div style="text-align:center;margin-top:12px"><button class="btn" id="more" hidden>もっと見る</button></div>
+  </section>
+
+  <section id="view" hidden>
+    <div class="card">
+      <div class="head">
+        <img id="r-img" alt="" hidden>
+        <div class="grow">
+          <h1 id="r-name">読み込み中…</h1>
+          <div class="row small muted" style="margin-top:3px"><span class="pill" id="state">準備中</span><span id="elapsed"></span><span id="links"></span></div>
+          <div class="small muted" id="telop"></div>
+        </div>
+      </div>
+      <div class="ev" id="event" hidden></div>
+    </div>
+    <div class="note" id="note" hidden></div>
+    <div class="card empty" id="wait" hidden><div id="wait-text"></div><p><button class="btn" id="wait-btn">今すぐ確かめる</button></p></div>
+    <div id="board" hidden>
+      <div class="stats" id="stats"></div>
+      <div class="tools">
+        <div class="seg" id="mode"><button data-v="one">1 列</button><button data-v="split">2 列に分ける</button></div>
+        <label title="〇●◎○＠☆★@ で始まるコメント"><input type="checkbox" data-f="mention">記号で始まるコメント</label>
+        <label title="キラキラ星・星・種など"><input type="checkbox" data-f="free">星・種</label>
+        <label><input type="checkbox" data-f="visit">訪問</label>
+        <label><input type="checkbox" data-f="other">その他の知らせ</label>
+        <select id="calc" aria-label="ポイントの数え方"><option value="est">倍率込みの推定 pt</option><option value="base">元 pt (倍率なし)</option></select>
+        <input type="search" id="filter" placeholder="名前・言葉で絞る" aria-label="名前・言葉で絞る" style="width:170px">
+        <button class="btn sm" id="hold">表示を止める</button>
+        <button class="btn sm" id="save" title="この端末に CSV で保存します">CSV 保存</button>
+      </div>
+      <div class="person row" id="person" hidden></div>
+      <div class="layout">
+        <div class="feeds" id="feeds">
+          <div class="card feed"><h3 id="h1" hidden>コメント</h3><div class="list" id="list1"></div></div>
+          <div class="card feed" id="feed2" hidden><h3>ギフト</h3><div class="list" id="list2"></div></div>
+        </div>
+        <aside class="card side"><h2>この画面で見えた貢献</h2><div id="rank"></div></aside>
+      </div>
+      <details class="help"><summary>数字の見方と使い方</summary>
+        <ul>
+          <li>行を押すと印が付きます。名前を押すと、その人だけに絞れます。</li>
+          <li>数は、開いた時に読めた直前の分 (コメント・ギフトそれぞれ最大 100 件ほど。ギフトは主に有料) と、開いてから届いた分です。訪問・フォロー・キラキラ星は、開いてからの分だけです。</li>
+          <li>「倍率込みの推定 pt」は、イベント中の有料ギフトとレインボースターを 2.5 倍にし、まとめ投げの上乗せ (2〜10 個で 4〜20%、500pt 以上はいつも 20%) を足した目安です。2.5 倍の付かないイベントや、SMS 認証のない人の無料ギフトでは実際より多く出ます。</li>
+          <li>イベントの pt は SHOWROOM の値で、およそ 100 秒ごとに届きます。「開いてから」は、最初に見えた値からの増え方です。</li>
+          <li>同じ人の続けての星・種は 1 行にまとめます。画面に残すのは新しい 3,000 行までです (合計には全部入ります)。</li>
+        </ul>
+      </details>
+    </div>
+  </section>
+</main>
+<script id="core">
+/* 画面に依らない計算 (tests/test_timeline.py が node で確かめる) */
+const TL = (() => {
+  const TWINKLE = 3000421, RAINBOW = 1601;
+  const STARS = new Set([TWINKLE, 3000669, 3000670, 3000671, 3000672, 3000673, 3000841, 3000842, 3000843, 3000844, 3000845]);
+  const MENTION = /^[〇●◎○＠☆★@◯]/;
+  const VISIT = /さんが(?:(初)訪問|(\d+)[回度]目の訪問)/;
+  const LEVEL = /ファンレベルが(\d+)にあがりました/;
+  const MAX_ROWS = 3000, MERGE_BACK = 10;
+
+  function parseFrame(s, key) {
+    if (typeof s !== "string" || !s.startsWith("MSG\t")) return null;
+    const i = s.indexOf("\t", 4);
+    if (i < 0 || (key && s.slice(4, i) !== key)) return null;
+    try { const d = JSON.parse(s.slice(i + 1)); return d && typeof d === "object" ? d : null; } catch (e) { return null; }
+  }
+
+  function fromFrame(d, now) {
+    const t = Number(d.t), at = Number(d.created_at) || Math.floor(now);
+    const base = { at, u: Number(d.u) || 0, name: String(d.ac || ""), av: Number(d.av) || 0, cl: Number(d.cl) || 0 };
+    if (t === 1 && d.cm != null) return { ...base, k: "c", text: String(d.cm) };
+    if (t === 2 && d.g) return { ...base, k: "g", g: Number(d.g), n: Number(d.n) || 1, gt: Number(d.gt) || 0 };
+    if (t === 5 && d.p != null) return { k: "p", at, p: Number(d.p) };
+    if (t === 101) return { k: "end", at };
+    if (t === 8) return { k: "telop", text: String(d.telop || "") };
+    let text = "";
+    if (t === 18) text = d.m || "";
+    else if (t === 1001) text = d.message || "";
+    else if (typeof d.d_ja === "string" && !d.d_ja.includes("通常演出")) text = d.d_ja;
+    return text ? { ...base, k: "n", text: String(text) } : null;
+  }
+
+  // 1 回に贈った分の推定 pt。整数で計算して切り捨てる
+  function estimate(unit, n, boosted) {
+    const rate = boosted ? 25 : 10;
+    const part = (m) => {
+      if (m <= 0) return 0;
+      const bonus = unit * rate >= 5000 || m >= 10 ? 20 : m >= 2 ? m * 2 : 0;
+      return Math.floor(unit * m * rate * (100 + bonus) / 1000);
+    };
+    if (n <= 10) return part(n);
+    const rest = n % 10;
+    return part(n - rest) + part(rest);
+  }
+
+  function giftInfo(catalog, e) {
+    const c = catalog[e.g];
+    if (c) return { name: c[0], unit: c[1], free: !!c[2], img: c[3] || `${e.g}_s.png`, known: true };
+    return { name: `ギフト ${e.g}`, unit: 0, free: e.gt === 2 || STARS.has(e.g), img: `${e.g}_s.png`, known: false };
+  }
+
+  const sig = (e) => e.k === "g" ? `g|${e.u}|${e.g}|${e.n}` : `c|${e.u}|${e.text}`;
+
+  class Session {
+    constructor(room) {
+      this.room = room; this.catalog = {}; this.event = null;
+      this.items = []; this.seq = 0; this.users = new Map();
+      this.c = { comments: 0, first: 0, second: 0, visits: 0, follow: 0, twinkle: 0, stars: 0, full: 0, est: 0, base: 0, sg: 0 };
+      this.since = 0; this.raw = []; this.pool = []; this.poolUntil = 0;
+    }
+    user(e) {
+      let u = this.users.get(e.u);
+      if (!u) { u = { u: e.u, name: "", est: 0, base: 0, sg: 0, comments: 0, twinkle: 0, lv: 0, visit: 0 }; this.users.set(e.u, u); }
+      if (e.name) u.name = e.name;
+      return u;
+    }
+    inEvent(at) { const v = this.event; return !!v && (!v.start || at >= v.start) && (!v.end || at < v.end); }
+
+    // 足した行 (または、まとめた先の行) を返す
+    add(e) {
+      if (e.k === "c" && !e.u) e = { ...e, k: "n" };
+      if (e.k !== "n") {
+        this.raw.push(e);
+        if (this.raw.length > 800) this.raw.splice(0, 200);
+        if (!this.since || e.at < this.since) this.since = e.at;
+      }
+      const it = { ...e, id: ++this.seq, marked: false };
+      if (e.k === "c") {
+        this.c.comments++; this.user(e).comments++;
+        it.cat = MENTION.test(e.text.trim()) ? "mention" : "";
+      } else if (e.k === "g") {
+        const g = giftInfo(this.catalog, e), u = this.user(e);
+        const base = g.unit * e.n, est = estimate(g.unit, e.n, this.inEvent(e.at) && (!g.free || e.g === RAINBOW));
+        const sg = g.free ? 0 : base;
+        for (const o of [this.c, u]) { o.base += base; o.est += est; o.sg += sg; }
+        if (e.g === TWINKLE) {
+          this.c.twinkle += e.n;
+          this.c.full += Math.floor((u.twinkle + e.n) / 100) - Math.floor(u.twinkle / 100);
+          u.twinkle += e.n;
+        } else if (STARS.has(e.g)) this.c.stars += e.n;
+        const small = STARS.has(e.g) || (g.free && g.unit <= 1);
+        Object.assign(it, { gift: g, base, est, times: 1, cat: small ? "free" : "" });
+        if (small) {
+          for (let i = this.items.length - 1; i >= Math.max(0, this.items.length - MERGE_BACK); i--) {
+            const o = this.items[i];
+            if (o.k === "g" && o.u === e.u && o.g === e.g) {
+              o.n += e.n; o.base += base; o.est += est; o.times++; o.at = e.at;
+              return o;
+            }
+          }
+        }
+      } else {
+        const v = VISIT.exec(e.text), lv = LEVEL.exec(e.text);
+        it.cat = "other";
+        if (v) {
+          const n = v[1] ? 1 : Number(v[2]);
+          it.cat = "visit"; it.hit = v[0].slice(3, -3).replace(/の$/, "");
+          this.c.visits++;
+          if (n === 1) this.c.first++;
+          if (n === 2) this.c.second++;
+          if (e.u) this.user({ u: e.u, name: this.users.get(e.u)?.name || e.text.slice(0, v.index) }).visit = n;
+        } else if (lv) {
+          if (e.u) this.user({ u: e.u, name: this.users.get(e.u)?.name || e.text.slice(0, lv.index).replace(/の$/, "") }).lv = Number(lv[1]);
+        } else if (/フォローしました/.test(e.text)) this.c.follow++;
+      }
+      this.items.push(it);
+      if (this.items.length > MAX_ROWS) this.items.splice(0, this.items.length - MAX_ROWS);
+      return it;
+    }
+
+    usable(rows) { return rows.filter((r) => !this.room.start || r.at >= this.room.start - 5); }
+
+    // 最初の履歴。このあと届く知らせと重なった分は 1 回だけ数える
+    load(rows) {
+      const list = this.usable(rows);
+      list.forEach((r) => this.add(r));
+      const last = list.length ? list[list.length - 1].at : 0;
+      this.pool = list.filter((r) => r.at >= last - 60).map((r) => ({ s: sig(r), at: r.at }));
+      this.poolUntil = last + 3;
+    }
+    live(e) {
+      if (this.pool.length && (e.k === "c" || e.k === "g")) {
+        if (e.at > this.poolUntil) this.pool = [];
+        else {
+          const s = sig(e), i = this.pool.findIndex((p) => p.s === s && Math.abs(p.at - e.at) <= 2);
+          if (i >= 0) { this.pool.splice(i, 1); return null; }
+        }
+      }
+      return this.add(e);
+    }
+    // つなぎ直したあとの履歴。まだ無い分だけ足し、時刻の順に並べ直す
+    refill(rows) {
+      const have = this.raw.map((r) => ({ s: sig(r), at: r.at }));
+      const oldest = this.raw.length >= 600 ? this.raw[0].at : 0;
+      const fresh = [];
+      for (const r of this.usable(rows)) {
+        if (!r.u || r.at < oldest) continue;
+        const s = sig(r), i = have.findIndex((p) => p.s === s && Math.abs(p.at - r.at) <= 2);
+        if (i >= 0) have.splice(i, 1); else fresh.push(r);
+      }
+      fresh.forEach((r) => this.add(r));
+      if (fresh.length) { this.items.sort((a, b) => a.at - b.at); this.raw.sort((a, b) => a.at - b.at); }
+      return fresh.length;
+    }
+    ranking(calc) { return [...this.users.values()].filter((u) => u[calc] > 0).sort((a, b) => b[calc] - a[calc]); }
+  }
+
+  function visible(it, f) {
+    if (it.cat && f[it.cat] === false) return false;
+    if (f.user && it.u !== f.user) return false;
+    if (f.q) return `${it.name} ${it.text || ""} ${it.gift ? it.gift.name : ""}`.toLowerCase().includes(f.q);
+    return true;
+  }
+
+  function csvCell(v) {
+    let s = String(v ?? "");
+    if (typeof v === "string" && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }
+
+  return { parseFrame, fromFrame, estimate, giftInfo, Session, visible, csvCell, MAX_ROWS };
+})();
+if (typeof module !== "undefined") module.exports = TL;
+</script>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const num = (n) => Number(n || 0).toLocaleString("ja-JP");
+const IMG = "https://static.showroom-live.com/";
+const safeImg = (u) => typeof u === "string" && u.startsWith(IMG) ? u : "";
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem("timeline." + k)) ?? d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem("timeline." + k, JSON.stringify(v)); } catch (e) { /* 覚えられなくても動く */ } },
+};
+const clock = new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+const stamp = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo", dateStyle: "short", timeStyle: "medium" });
+const hms = (t) => clock.format(new Date(t * 1000));
+function span(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  return h ? `${h}時間${m}分` : `${m}分${String(s).padStart(2, "0")}秒`;
+}
+let skew = 0;
+const now = () => Date.now() / 1000 + skew;
+async function api(path) {
+  const r = await fetch(path, { credentials: "same-origin" });
+  let d = null;
+  try { d = await r.json(); } catch (e) { /* 本文なし */ }
+  if (!r.ok || !d) throw new Error((d && d.message) || `HTTP ${r.status}`);
+  return d;
+}
+const roomHref = (r) => r.key ? `/timeline?key=${encodeURIComponent(r.key)}` : `/timeline?id=${encodeURIComponent(r.id)}`;
+document.addEventListener("error", (e) => { if (e.target.tagName === "IMG") e.target.style.visibility = "hidden"; }, true);
+
+/* ------------------------------------------------------------ ルームを選ぶ */
+let LIST = [], shown = 60;
+function drawRooms() {
+  const q = $("#find").value.trim().toLowerCase(), g = Number($("#genre").value);
+  let rows = LIST.filter((r) => (!g || r.g.includes(g)) && (!q || `${r.name} ${r.telop} ${r.key}`.toLowerCase().includes(q)));
+  if ($("#order").value === "new") rows = [...rows].sort((a, b) => b.start - a.start);
+  $("#live-n").textContent = `${num(rows.length)} ルーム`;
+  $("#rooms").innerHTML = rows.slice(0, shown).map((r) => `<a class="card room" href="${roomHref(r)}">
+    ${safeImg(r.img) ? `<img src="${esc(r.img)}" alt="" loading="lazy">` : `<i class="ph"></i>`}
+    <div class="t"><b>${esc(r.name)}</b><span class="small muted">${esc(r.telop) || "&nbsp;"}</span>
+    <span class="small muted">${esc(r.genre)}${r.start ? ` ・ ${span(now() - r.start)}経過` : ""}</span></div></a>`).join("")
+    || `<div class="empty">当てはまるルームはありません。</div>`;
+  $("#more").hidden = rows.length <= shown;
+}
+function drawRecent() {
+  const live = new Set(LIST.map((r) => r.id));
+  const rec = store.get("recent", []);
+  $("#recent-box").hidden = !rec.length;
+  $("#recent").innerHTML = rec.map((r) => `<a class="chip" href="${roomHref(r)}">${live.has(r.id) ? '<span class="lv">●</span>' : ""}${esc(r.name)}</a>`).join("");
+}
+async function showPicker() {
+  $("#pick").hidden = false;
+  drawRecent();
+  for (const id of ["#find", "#genre", "#order"]) $(id).addEventListener("input", () => { shown = 60; drawRooms(); });
+  $("#more").onclick = () => { shown += 120; drawRooms(); };
+  $("#open-form").onsubmit = (e) => {
+    e.preventDefault();
+    const v = $("#open-q").value.trim();
+    if (v) location.href = `/timeline?room=${encodeURIComponent(v)}`;
+  };
+  try {
+    const d = await api("/api/timeline/rooms");
+    LIST = d.rooms;
+    $("#genre").innerHTML += d.genres.map((g) => `<option value="${Number(g.id)}">${esc(g.name)} (${num(g.n)})</option>`).join("");
+    $("#mine-box").hidden = !d.mine.length;
+    $("#mine").innerHTML = d.mine.map((r) => `<a class="chip" href="${roomHref(r)}">${r.live ? '<span class="lv">●</span>' : ""}${esc(r.name)}</a>`).join("");
+    if (d.why) { $("#list-note").hidden = false; $("#list-note").textContent = `配信中の一覧を新しくできませんでした: ${d.why}`; }
+    drawRecent(); drawRooms();
+  } catch (e) { $("#rooms").innerHTML = `<div class="empty">一覧を読めませんでした: ${esc(e.message)}</div>`; }
+}
+
+/* ------------------------------------------------------------ ルームを見る */
+const WS_URL = "wss://online.showroom-live.com/";
+const WAIT_EVERY = 60000, WAIT_MAX = 60, CHECK_GAP = 60000;
+const prefs = { mode: "one", calc: "est", mention: true, free: true, visit: true, other: true, ...store.get("prefs", {}) };
+const F = { ...prefs, q: "", user: 0 };
+let S = null, ws = null, buffer = null, held = false, heldN = 0, ended = false;
+let tries = 0, retryT = 0, pingT = 0, waitT = 0, waits = 0, lastCheck = 0, lastFill = 0, dropped = false;
+let evPoint = null, evFirst = null, dirty = false, query = "";
+const nodes = new Map();
+
+function setState(text, cls = "") { const s = $("#state"); s.textContent = text; s.className = `pill ${cls}`; }
+function setNote(text) { $("#note").hidden = !text; $("#note").textContent = text || ""; }
+
+async function openRoom(check) {
+  try {
+    const r = await api(`/api/timeline/room?${query}${check ? "&check=1" : ""}`);
+    skew = r.now - Date.now() / 1000;
+    lastCheck = Date.now();
+    query = `key=${encodeURIComponent(r.key)}`;
+    setNote("");
+    start(r);
+  } catch (e) {
+    setState("開けません", "warn");
+    setNote(e.message);
+    if (!S) $("#r-name").textContent = "ルームを開けませんでした";
+    $("#wait").hidden = false; $("#wait-text").textContent = "";
+  }
+}
+
+function start(r) {
+  stopSocket(); clearTimeout(waitT);
+  $("#r-name").textContent = r.name;
+  document.title = `${r.name} | リアルタイム`;
+  if (safeImg(r.img)) { $("#r-img").src = r.img; $("#r-img").hidden = false; }
+  $("#telop").textContent = r.telop || "";
+  $("#links").innerHTML = `<a href="https://www.showroom-live.com/r/${encodeURIComponent(r.key)}" target="_blank" rel="noopener noreferrer">SHOWROOM ↗</a> ・ <a href="/#room/${encodeURIComponent(r.key)}" target="_blank" rel="noopener">ルームの分析 ↗</a>`;
+  store.set("recent", [{ id: r.id, key: r.key, name: r.name }, ...store.get("recent", []).filter((x) => x.id !== r.id)].slice(0, 8));
+  if (!r.live) {
+    setState("配信していません");
+    $("#elapsed").textContent = "";
+    waitForLive();
+    return;
+  }
+  waits = 0; ended = false; tries = 0; dropped = false; held = false; heldN = 0;
+  F.user = 0; evPoint = evFirst = null;
+  $("#wait").hidden = true; $("#board").hidden = false; $("#event").hidden = true;
+  const s = S = new TL.Session(r);
+  buffer = [];
+  drawAll(); tick();
+  connect();  // 先につなぎ、履歴を読む間に届いた分は取っておく
+  (async () => {
+    const miss = [];
+    try {
+      const d = await api(`/api/timeline/setup?id=${r.id}`);
+      s.catalog = d.gifts; s.event = d.event;
+      if (d.failed.includes("gifts")) miss.push("ギフトの一覧");
+      if (d.failed.includes("event")) miss.push("イベントの情報");
+    } catch (e) { miss.push("ギフトの一覧とイベントの情報"); }
+    try {
+      const h = await api(`/api/timeline/history?id=${r.id}`);
+      s.load(h.rows);
+      if (h.failed.length) miss.push(h.failed[0] === "gift_log" ? "直前のギフト" : "直前のコメント");
+    } catch (e) { miss.push("直前のコメントとギフト"); }
+    if (s !== S) return;
+    lastFill = Date.now();
+    if (s.event && s.event.point != null) evPoint = evFirst = s.event.point;
+    if (miss.length) setNote(`${miss.join("・")}を読めませんでした。届いた分はそのまま表示します。`);
+    flush(); drawEvent(); drawAll();
+  })();
+}
+
+function flush() {
+  const b = buffer || [];
+  buffer = null;
+  b.forEach((e) => take(e, true));
+}
+
+function waitForLive() {
+  clearTimeout(waitT);
+  $("#wait").hidden = false;
+  if (waits >= WAIT_MAX) { $("#wait-text").textContent = "1 時間待っても配信が始まらなかったので、確かめるのをやめました。"; return; }
+  $("#wait-text").textContent = "配信が始まると、自動で表示を始めます (1 分ごとに確かめます)。";
+  const again = () => {
+    if (document.hidden) { waitT = setTimeout(again, WAIT_EVERY); return; }
+    waits++;
+    api(`/api/timeline/room?${query}&check=1`).then((r) => { lastCheck = Date.now(); if (r.live) start(r); else waitForLive(); }).catch(waitForLive);
+  };
+  waitT = setTimeout(again, WAIT_EVERY);
+}
+
+function stopSocket() {
+  clearTimeout(retryT); clearInterval(pingT);
+  if (ws) { const w = ws; ws = null; w.onclose = w.onmessage = w.onopen = w.onerror = null; try { w.close(); } catch (e) { /* 閉じている */ } }
+}
+
+function connect() {
+  stopSocket();
+  const key = S.room.ws;
+  setState(tries ? "つなぎ直しています" : "接続中", tries ? "warn" : "");
+  const w = ws = new WebSocket(WS_URL);
+  w.onopen = () => {
+    w.send(`SUB\t${key}`);
+    pingT = setInterval(() => { if (w.readyState === 1) w.send("PING\tshowroom"); }, 60000);
+    setState("受信中", "live");
+    if (dropped) { dropped = false; refill(); }
+  };
+  w.onmessage = (m) => {
+    tries = 0;
+    const d = TL.parseFrame(m.data, key);
+    const e = d && TL.fromFrame(d, now());
+    if (!e) return;
+    if (buffer) buffer.push(e); else take(e, false);
+  };
+  w.onclose = () => {
+    ws = null; clearInterval(pingT);
+    if (ended) return;
+    tries++; dropped = true;
+    const delay = Math.min(60000, 3000 * 2 ** (tries - 1));
+    setState(`切れました。${Math.round(delay / 1000)} 秒後につなぎ直します`, "warn");
+    retryT = setTimeout(reconnect, delay);
+  };
+}
+
+async function reconnect() {
+  const s = S;
+  if (Date.now() - lastCheck >= (tries === 1 ? 20000 : CHECK_GAP)) {
+    lastCheck = Date.now();
+    try {
+      const r = await api(`/api/timeline/room?${query}&check=1`);
+      if (s !== S || ended) return;
+      if (!r.live) { finish(); return; }
+      if (r.ws !== s.room.ws) { start(r); return; }
+    } catch (e) { /* 確かめられなくても、つなぎ直しは続ける */ }
+  }
+  if (s === S && !ended) connect();
+}
+
+async function refill() {
+  if (buffer || Date.now() - lastFill < CHECK_GAP) return;
+  const s = S;
+  lastFill = Date.now();
+  buffer = [];
+  try {
+    const h = await api(`/api/timeline/history?id=${s.room.id}`);
+    if (s !== S) return;
+    const b = buffer; buffer = null;
+    b.forEach((e) => take(e, true));
+    s.refill(h.rows);
+  } catch (e) { if (s === S) flush(); }
+  if (s === S) drawAll();
+}
+
+function finish() {
+  ended = true; stopSocket();
+  setState("配信が終わりました");
+  $("#wait").hidden = false;
+  $("#wait-text").textContent = "配信が終わりました。ここまでの内容は、この画面を閉じるまで見られます。";
+  $("#wait-btn").textContent = "次の配信を確かめる";
+}
+
+function take(e, quiet) {
+  if (e.k === "end") { finish(); return; }
+  if (e.k === "telop") { $("#telop").textContent = e.text; return; }
+  if (e.k === "p") {
+    if (!Number.isFinite(e.p)) return;
+    if (evFirst == null) evFirst = e.p;
+    evPoint = e.p; drawEvent(); return;
+  }
+  const it = S.live(e);
+  if (!it) return;
+  dirty = true;
+  if (quiet) return;
+  if (held) { heldN++; drawHold(); return; }
+  if (!TL.visible(it, F)) return;
+  const old = nodes.get(it.id);
+  const el = rowEl(it);
+  if (old) old.replaceWith(el);
+  else {
+    el.classList.add("new");
+    const list = listOf(it);
+    const empty = list.querySelector(".empty");
+    if (empty) empty.remove();
+    list.prepend(el);
+    if (nodes.size > TL.MAX_ROWS + 50) {
+      const keep = new Set(S.items.map((x) => x.id));
+      for (const [id, n] of nodes) if (!keep.has(id)) { n.remove(); nodes.delete(id); }
+    }
+  }
+  nodes.set(it.id, el);
+}
+
+/* ------------------------------------------------------------ 描く */
+const listOf = (it) => prefs.mode === "split" && it.k === "g" ? $("#list2") : $("#list1");
+function rowEl(it) {
+  const el = document.createElement("div");
+  el.dataset.id = it.id;
+  el.className = `it ${it.k}${it.cat === "free" ? " free" : ""}${it.k === "n" ? " " + it.cat : ""}${it.marked ? " marked" : ""}`;
+  const when = `<div class="when">${hms(it.at)}</div>`;
+  if (it.k === "n") {
+    let t = esc(it.text);
+    if (it.hit) t = t.replace(esc(it.hit), `<b>${esc(it.hit)}</b>`);
+    el.innerHTML = `<div class="body">${it.u && S.users.has(it.u) ? `<button data-u="${it.u}">${t}</button>` : t}</div>${when}`;
+    return el;
+  }
+  const u = S.users.get(it.u) || {};
+  const who = `<div class="who"><button data-u="${it.u}">${esc(it.name || `ID ${it.u}`)}</button>${it.cl ? `<span class="tag">Class ${it.cl}</span>` : ""}${u.lv ? `<span class="tag fan">ファン Lv${u.lv}</span>` : ""}</div>`;
+  let body;
+  if (it.k === "c") body = esc(it.text);
+  else {
+    const g = it.gift, pt = it[prefs.calc];
+    const how = !g.known ? "pt 不明" : `${num(g.unit)}pt × ${num(it.n)}${it.times > 1 ? ` (${it.times} 回分)` : ""}${prefs.calc === "est" && it.est !== it.base ? ` ・ 元 ${num(it.base)}pt` : ""}`;
+    body = `<div class="gift"><img src="${IMG}image/gift/${esc(g.img)}" alt="" loading="lazy"><span>${esc(g.name)} × ${num(it.n)}</span>${g.known ? `<span class="p">${num(pt)}pt</span>` : ""}<span class="f">${how}</span></div>`;
+  }
+  el.innerHTML = `${it.av ? `<img class="av" src="${IMG}image/avatar/${it.av}.png" alt="" loading="lazy">` : `<i class="av"></i>`}${who}${when}<div class="body">${body}</div>`;
+  return el;
+}
+
+function drawAll() {
+  const split = prefs.mode === "split";
+  $("#feeds").classList.toggle("split", split);
+  $("#h1").hidden = $("#feed2").hidden = !split;
+  nodes.clear();
+  const frag = new Map([[$("#list1"), document.createDocumentFragment()], [$("#list2"), document.createDocumentFragment()]]);
+  for (let i = S.items.length - 1; i >= 0; i--) {
+    const it = S.items[i];
+    if (!TL.visible(it, F)) continue;
+    const el = rowEl(it);
+    nodes.set(it.id, el);
+    frag.get(listOf(it)).append(el);
+  }
+  for (const [list, f] of frag) {
+    list.replaceChildren(f);
+    if (!list.firstChild) list.innerHTML = `<div class="empty">${buffer ? "読み込み中…" : S.items.length ? "当てはまるものはありません。" : "コメントやギフトが届くと、ここに出ます。"}</div>`;
+  }
+  heldN = 0; drawHold(); drawStats();
+}
+
+function put(el, html) { if (el._h !== html) { el._h = html; el.innerHTML = html; } }
+function drawHold() { $("#hold").textContent = held ? `表示を再開${heldN ? ` (新着 ${num(heldN)})` : ""}` : "表示を止める"; }
+
+function drawEvent() {
+  const v = S.event, box = $("#event");
+  box.hidden = !v && evPoint == null;
+  if (box.hidden) return;
+  const gain = evPoint != null && evFirst != null ? evPoint - evFirst : 0;
+  box.innerHTML = `<span class="pill ok">イベント</span>${v ? `<a href="/#event/${v.id}" target="_blank" rel="noopener">${esc(v.name)}</a>` : ""}
+    ${evPoint != null ? `<span class="pt">${num(evPoint)}pt</span>` : ""}${gain > 0 ? `<span class="small">開いてから +${num(gain)}pt</span>` : ""}
+    ${v && v.rank ? `<span class="small muted" title="開いた時の順位">${num(v.rank)} 位 (開いた時)</span>` : ""}${v && v.end ? `<span class="small muted">残り ${span(v.end - now())}</span>` : ""}`;
+}
+
+function drawStats() {
+  dirty = false;
+  const c = S.c, mins = S.since ? (now() - S.since) / 60 : 0;
+  const cell = (l, v, sub = "", tip = "") => `<div class="stat" title="${tip}"><div class="l">${l}</div><div class="v">${v}${sub ? ` <small>${sub}</small>` : ""}</div></div>`;
+  put($("#stats"), [
+    cell(prefs.calc === "est" ? "ギフト合計 (推定)" : "ギフト合計 (元 pt)", num(c[prefs.calc]), "pt"),
+    cell("有料ギフト", num(c.sg), "G"),
+    cell("コメント", num(c.comments), mins >= 1 && !ended ? `${(c.comments / mins).toFixed(1)}/分` : ""),
+    cell("反応した人", num(S.users.size), "人"),
+    cell("キラキラ星", num(c.twinkle), c.full ? `満額 ${num(c.full)}回` : "", "満額 = 1 人が 100 個贈るごとに 1 回"),
+    cell("ほかの星・種", num(c.stars)),
+    cell("初訪問", num(c.first), "人"),
+    cell("2度目の訪問", num(c.second), "人"),
+    cell("新しいフォロー", num(c.follow)),
+  ].join(""));
+  const top = S.ranking(prefs.calc).slice(0, 100);
+  put($("#rank"), top.map((u, i) => `<button class="rank${u.u === F.user ? " on" : ""}" data-u="${u.u}"><span class="muted">${i + 1}</span><span>${esc(u.name || `ID ${u.u}`)}</span><span>${num(u[prefs.calc])}</span></button>`).join("")
+    || `<div class="muted small">まだギフトはありません。</div>`);
+  const p = $("#person"), u = F.user && S.users.get(F.user);
+  p.hidden = !u;
+  if (u) put(p, `<b>${esc(u.name || `ID ${u.u}`)}</b><span class="small">${num(u[prefs.calc])}pt ・ 有料 ${num(u.sg)}G ・ コメント ${num(u.comments)} ・ キラキラ星 ${num(u.twinkle)}${u.visit ? ` ・ ${num(u.visit)} 回目の訪問` : ""}${u.lv ? ` ・ ファン Lv${u.lv}` : ""}</span>
+    <a class="small" href="/#gifter/${u.u}" target="_blank" rel="noopener">ギフターのページ ↗</a><button class="btn sm" id="unpick" style="margin-left:auto">絞り込みを外す</button>`);
+}
+
+function tick() {
+  if (S && S.room.start && !ended) $("#elapsed").textContent = `${hms(S.room.start).slice(0, 5)} 開始 ・ ${span(now() - S.room.start)}経過`;
+  if (S && dirty) drawStats();
+}
+
+function saveCsv() {
+  const head = ["時刻", "種類", "ユーザーID", "名前", "内容", "個数", "元pt", "推定pt"];
+  const kind = { c: "コメント", g: "ギフト", n: "知らせ" };
+  const lines = S.items.filter((it) => TL.visible(it, F)).map((it) => [stamp.format(new Date(it.at * 1000)), kind[it.k], it.u || "", it.name,
+    it.gift ? it.gift.name : it.text, it.n || "", it.gift ? it.base : "", it.gift ? it.est : ""].map(TL.csvCell).join(","));
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff" + [head.join(","), ...lines].join("\r\n")], { type: "text/csv" }));
+  a.download = `timeline_${S.room.key}_${S.room.live_id}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function syncTools() {
+  document.querySelectorAll("#mode button").forEach((b) => b.classList.toggle("on", b.dataset.v === prefs.mode));
+  document.querySelectorAll("[data-f]").forEach((b) => { b.checked = prefs[b.dataset.f] !== false; });
+  $("#calc").value = prefs.calc;
+}
+function setPref(k, v) { prefs[k] = F[k] = v; store.set("prefs", prefs); syncTools(); drawAll(); }
+
+function showView() {
+  $("#view").hidden = $("#to-list").hidden = false;
+  syncTools();
+  $("#mode").onclick = (e) => { if (e.target.dataset.v) setPref("mode", e.target.dataset.v); };
+  document.querySelectorAll("[data-f]").forEach((b) => { b.onchange = () => setPref(b.dataset.f, b.checked); });
+  $("#calc").onchange = (e) => setPref("calc", e.target.value);
+  $("#filter").oninput = (e) => { F.q = e.target.value.trim().toLowerCase(); drawAll(); };
+  $("#hold").onclick = () => { held = !held; if (held) drawHold(); else drawAll(); };
+  $("#save").onclick = saveCsv;
+  $("#wait-btn").onclick = () => { waits = 0; $("#wait-btn").textContent = "今すぐ確かめる"; openRoom(true); };
+  $("#board").addEventListener("click", (e) => {
+    if (e.target.closest("#unpick")) { F.user = 0; drawAll(); return; }
+    const b = e.target.closest("[data-u]");
+    if (b) { const u = Number(b.dataset.u); F.user = F.user === u ? 0 : u; drawAll(); return; }
+    const el = e.target.closest(".it");
+    if (!el || String(getSelection())) return;
+    const it = S.items.find((x) => x.id === Number(el.dataset.id));
+    if (it) { it.marked = !it.marked; el.classList.toggle("marked", it.marked); }
+  });
+  setInterval(tick, 1000);
+  window.addEventListener("pagehide", stopSocket);
+  window.addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
+  openRoom(false);
+}
+
+const P = new URLSearchParams(location.search);
+const which = ["key", "id", "room"].find((k) => P.get(k));
+if (which) { query = `${which}=${encodeURIComponent(P.get(which))}`; showView(); } else showPicker();
+</script>
+</body>
+</html>
