@@ -203,6 +203,83 @@ SLOW = SlowLog()
 MEM_HISTORY = 288  # Python のメモリの移り変わりを残す回数 (5 分ごとに 24 時間分)
 
 
+_sqlite_lib: Any = None
+CACHE_WORDS = ("cache", "_bases", "_analysis", "_last_view", "_lag", "grows", "runs")  # 件数を数える、モジュールの入れ物の名前
+
+
+def _sqlite_mb() -> float | None:
+    """SQLite が使っているメモリ (全部の接続の作業用のメモリの合計、MB)。分からなければ None。"""
+    global _sqlite_lib
+    try:
+        if _sqlite_lib is None:
+            import ctypes
+            import ctypes.util
+
+            _sqlite_lib = ctypes.CDLL(ctypes.util.find_library("sqlite3") or "libsqlite3.so.0")
+            _sqlite_lib.sqlite3_memory_used.restype = ctypes.c_int64
+        if _sqlite_lib is False:
+            return None
+        return round(_sqlite_lib.sqlite3_memory_used() / 2**20, 1)
+    except (OSError, AttributeError):
+        _sqlite_lib = False
+        return None
+
+
+_malloc_lib: Any = None
+
+
+def _malloc_mb() -> dict[str, float] | None:
+    """glibc の mallinfo2: 使っている分 (used)・手元に残した空き (kept)・大きなかたまり (mmap) (MB)。無ければ None。"""
+    global _malloc_lib
+    try:
+        import ctypes
+        import ctypes.util
+
+        class _Info(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_size_t) for n in
+                        ("arena", "ordblks", "smblks", "hblks", "hblkhd", "usmblks", "fsmblks", "uordblks", "fordblks", "keepcost")]
+
+        if _malloc_lib is None:
+            _malloc_lib = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6")
+            _malloc_lib.mallinfo2.restype = _Info
+        if _malloc_lib is False:
+            return None
+        m = _malloc_lib.mallinfo2()
+        return {"used": round(m.uordblks / 2**20), "kept": round(m.fordblks / 2**20), "mmap": round(m.hblkhd / 2**20)}
+    except (OSError, AttributeError):
+        _malloc_lib = False
+        return None
+
+
+def cache_counts(limit: int = 15) -> dict[str, int]:
+    """このプログラムのモジュールにある使い回しの入れ物 (dict・list・deque・set) の件数。件数の多い順に limit 個。
+    len を読むだけなので一瞬 (中身はなぞらない)。"""
+    out = {}
+    for name, mod in list(sys.modules.items()):
+        if not name.startswith("showroom_keeper.") or mod is None:
+            continue
+        for attr, value in list(vars(mod).items()):
+            if any(w in attr for w in CACHE_WORDS) and isinstance(value, (dict, list, deque, set)) and len(value):
+                out[f"{name.rsplit('.', 1)[-1]}.{attr}"] = len(value)
+    return dict(sorted(out.items(), key=lambda kv: -kv[1])[:limit])
+
+
+def mem_parts() -> dict[str, Any]:
+    """Python のメモリの内訳 (どれも数えるのは一瞬。tracemalloc や全部のものを数える処理は使わない)。
+
+    - blocks: Python のもの (dict・文字列など) の数。これが Python の MB と一緒に増えていれば、Python のものが増えている
+    - malloc: C の層で使っている分・手元に残したままの空き (OS に返していない分)
+    - sqlite_mb: SQLite の作業用のメモリ
+    - caches: 使い回しの入れ物ごとの件数 (どの入れ物が増えたか)
+    - gc: 片付け (GC) の世代ごとの数
+    2026-12-30: 夜のあいだに Python が 1.1GB を超え、片付けで視聴が 116 秒止まった原因を、1 回の反映で突き止めるため。
+    """
+    import gc
+
+    return {"blocks": sys.getallocatedblocks(), "malloc": _malloc_mb(), "sqlite_mb": _sqlite_mb(),
+            "caches": cache_counts(), "gc": list(gc.get_count())}
+
+
 def grow_summary(now: float, window: float = ERROR_WINDOW, limit: int = 15) -> list[dict[str, Any]]:
     """24 時間に Python を大きくした処理 (memory.note_grow) を、増えた合計の多い順に。"""
     by: dict[str, list[float]] = {}
@@ -430,7 +507,7 @@ class Checker:
         self.at: float | None = None
         self.pruned = 0
         self.memory: dict[str, Any] = {}
-        self.mem_history: deque[tuple[float, float | None, int]] = deque(maxlen=MEM_HISTORY)  # (時刻, Python の MB, Python のもの (ブロック) の数)
+        self.mem_history: deque[dict[str, Any]] = deque(maxlen=MEM_HISTORY)  # 5 分ごとの Python のメモリの内訳 (mem_parts)
         self._down: dict[str, int] = {}  # 続けて止まっていた点検の回数
         self._waiting = 0  # 続けて視聴のページを開けていなかった点検の回数
         self._heavy_told: float | None = None
@@ -506,7 +583,7 @@ class Checker:
                        "free_mb": round(free) if free is not None else None, "waiting": waiting}
         # Python のものの数 (sys.getallocatedblocks。数えるのは一瞬)。Python の MB と一緒に増えていれば Python のもの (dict など) が増えている。
         # 増えていなければ、SQLite やライブラリ・手元に残したままの空き (malloc) の分 (2026-12-30。夜に 1GB を超える原因を分けるため)
-        self.mem_history.append((now, round(py) if py is not None else None, sys.getallocatedblocks()))
+        self.mem_history.append({"at": now, "py_mb": round(py) if py is not None else None, **mem_parts()})
         if waiting:
             found.append({"level": "warn", "title": f"メモリが足りず、視聴のページを {len(waiting)} ルーム開けていません",
                           "detail": "、".join(waiting)})
@@ -730,7 +807,7 @@ class Checker:
                 "fixes": [f for f in self.fixes if f["at"] > now - 7 * 86400][:20], "restarts": self.restarts,
                 "errors": ERRORS.summary(now), "memory": dict(self.memory), "pruned": self.pruned,
                 "slow": SLOW.summary(now), "load": dict(self.load), "grows": grow_summary(now),
-                "mem_history": [list(h) for h in self.mem_history]}
+                "mem_history": list(self.mem_history)}
 
     def run_forever(self, stop: threading.Event) -> None:
         if stop.wait(FIRST_CHECK):
