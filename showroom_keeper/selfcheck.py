@@ -200,6 +200,18 @@ class SlowLog:
 
 
 SLOW = SlowLog()
+MEM_HISTORY = 288  # Python のメモリの移り変わりを残す回数 (5 分ごとに 24 時間分)
+
+
+def grow_summary(now: float, window: float = ERROR_WINDOW, limit: int = 15) -> list[dict[str, Any]]:
+    """24 時間に Python を大きくした処理 (memory.note_grow) を、増えた合計の多い順に。"""
+    by: dict[str, list[float]] = {}
+    for at, name, mb in list(memory.grows):
+        if at > now - window:
+            by.setdefault(name, []).append(mb)
+    out = [{"name": k, "count": len(v), "total_mb": round(sum(v)), "max_mb": round(max(v))} for k, v in by.items()]
+    out.sort(key=lambda r: -r["total_mb"])
+    return out[:limit]
 SLOW_LABELS = {"page": "管理画面", "sql": "SQL の読み込み", "heavy": "重い集計", "loop": "視聴の処理の待ち",
                "gc": "Python の片付け (GC)"}
 
@@ -418,6 +430,7 @@ class Checker:
         self.at: float | None = None
         self.pruned = 0
         self.memory: dict[str, Any] = {}
+        self.mem_history: deque[tuple[float, float | None, int]] = deque(maxlen=MEM_HISTORY)  # (時刻, Python の MB, Python のもの (ブロック) の数)
         self._down: dict[str, int] = {}  # 続けて止まっていた点検の回数
         self._waiting = 0  # 続けて視聴のページを開けていなかった点検の回数
         self._heavy_told: float | None = None
@@ -491,6 +504,9 @@ class Checker:
         self._waiting = self._waiting + 1 if waiting else 0
         self.memory = {"rss_mb": round(rss) if rss is not None else None, "swap_mb": round(swap) if swap is not None else None,
                        "free_mb": round(free) if free is not None else None, "waiting": waiting}
+        # Python のものの数 (sys.getallocatedblocks。数えるのは一瞬)。Python の MB と一緒に増えていれば Python のもの (dict など) が増えている。
+        # 増えていなければ、SQLite やライブラリ・手元に残したままの空き (malloc) の分 (2026-12-30。夜に 1GB を超える原因を分けるため)
+        self.mem_history.append((now, round(py) if py is not None else None, sys.getallocatedblocks()))
         if waiting:
             found.append({"level": "warn", "title": f"メモリが足りず、視聴のページを {len(waiting)} ルーム開けていません",
                           "detail": "、".join(waiting)})
@@ -713,7 +729,8 @@ class Checker:
         return {"at": self.at, "every": CHECK_EVERY, "findings": list(self.findings),
                 "fixes": [f for f in self.fixes if f["at"] > now - 7 * 86400][:20], "restarts": self.restarts,
                 "errors": ERRORS.summary(now), "memory": dict(self.memory), "pruned": self.pruned,
-                "slow": SLOW.summary(now), "load": dict(self.load)}
+                "slow": SLOW.summary(now), "load": dict(self.load), "grows": grow_summary(now),
+                "mem_history": [list(h) for h in self.mem_history]}
 
     def run_forever(self, stop: threading.Event) -> None:
         if stop.wait(FIRST_CHECK):

@@ -1831,3 +1831,31 @@ def test_coverage_splits_confirmed_and_unchecked_rankings(tmp_path):
     m = [x for x in c["months"] if x["done"]][0]
     assert (m["done"], m["confirmed"], m["gone"], m["unchecked"]) == (3, 1, 1, 1)
     assert c["years"][0]["unchecked"] == 1
+
+
+def test_base_is_counted_in_another_process_with_the_same_result(collected, monkeypatch):
+    """土台を別のプロセスで数えても、このプロセスで数えた時と同じ結果になる (終われば、使ったメモリが全部戻る)。"""
+    tmp_path = collected[0]
+    # 別のプロセスには上の差し替え (ギフトの一覧) が届かないので、同じ一覧をファイルに置く
+    (tmp_path / "cache").mkdir(exist_ok=True)
+    (tmp_path / "cache" / "gift_catalog.json").write_text(
+        json.dumps({"gifts": {"5": {"gift_name": "花", "point": 100, "free": False}}}), encoding="utf-8")
+    here = research.analyze(tmp_path, [], max_age=0)
+    monkeypatch.setattr(research, "BASE_IN_CHILD", True)
+    there = research.analyze(tmp_path, [], max_age=0)
+    base = research._get_base(tmp_path)[1]
+    assert base["peak_mb"] is None or base["peak_mb"] > 0
+    assert there["analyzed_at"] > here["analyzed_at"]
+    for k in ("candidate_count", "gifter_count", "room_count", "multi_count"):
+        assert here.get(k) is not None and there.get(k) == here.get(k), k
+    assert [c["user_id"] for c in there["candidates"]] == [c["user_id"] for c in here["candidates"]]
+    assert not list((tmp_path / "cache").glob("analysis-base-run-*"))  # 受け渡しのファイルは残さない
+    assert len(list((tmp_path / "cache").glob("analysis-base-*.db"))) == 1  # 前の土台は消す
+
+
+def test_base_in_another_process_reports_a_failure(tmp_path, monkeypatch):
+    """別のプロセスが失敗したら、理由つきで知らせる (前の土台を使い続ける)。"""
+    monkeypatch.setattr(research, "BASE_IN_CHILD", True)
+    (tmp_path / "research.db").write_text("壊れた DB")
+    with pytest.raises(RuntimeError, match="別のプロセス"):
+        research._base_in_child(tmp_path, 300)
