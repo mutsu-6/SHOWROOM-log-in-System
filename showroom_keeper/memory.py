@@ -58,6 +58,33 @@ def tight(need_mb: float = HEAVY_MIN_FREE_MB) -> bool:
     return free is not None and free < need_mb
 
 
+def py_mb() -> float | None:
+    """この Python のメモリと、swap に追い出された分の合計 (MB)。分からなければ None。
+    /proc を 1 回読むだけ (0.1 ミリ秒ほど) なので、管理画面の要求ごとに測ってよい。swap との出し入れでは変わらない。"""
+    try:
+        total = 0
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith(("VmRSS:", "VmSwap:")):
+                total += int(line.split()[1])
+        return total / 1024 if total else None
+    except (OSError, ValueError):
+        return None
+
+
+GROW_NOTE_MB = 20  # Python がこれ以上増えた処理を覚える (MB)
+grows: deque[tuple[float, str, float]] = deque(maxlen=2000)  # (時刻, 処理の名前, 増えた MB)。append はロック無しで混ざらない
+
+
+def note_grow(name: str, before: float | None, after: float | None, now: float | None = None) -> None:
+    """処理の前後で Python が GROW_NOTE_MB 以上増えていれば覚える (自己点検が 24 時間分をまとめる)。
+
+    夜のあいだに Python が 1GB を超え、片付け (GC) で視聴が 116 秒止まった (2026-12-29) のに、何が増やしたか分からなかったため。
+    同時に動いていたほかの処理の分も入るので、目安 (何度も上に出る処理が疑わしい)。"""
+    if before is None or after is None or after - before < GROW_NOTE_MB:
+        return
+    grows.append((time.time() if now is None else now, str(name)[:120], round(after - before, 1)))
+
+
 _heavy = threading.RLock()
 _holder: dict[str, Any] = {}  # 今、重い集計をしているスレッド (自己点検が、長く続いていないかを見る)
 runs: deque[dict[str, Any]] = deque(maxlen=50)  # 終わった重い集計 {name, at, seconds} (自己点検が、かかった時間を見る)
@@ -70,13 +97,14 @@ def heavy(wait: bool = True) -> Iterator[bool]:
     got = _heavy.acquire(blocking=wait)
     outer = got and not _holder  # 同じスレッドの中で重ねて使った時は、いちばん外側の始まりを覚える
     if outer:
-        _holder.update(ident=threading.get_ident(), name=threading.current_thread().name, since=time.time())
+        _holder.update(ident=threading.get_ident(), name=threading.current_thread().name, since=time.time(), mb=py_mb())
     try:
         yield got
     finally:
         if got:
             if outer:
                 runs.append({"name": _holder.get("name"), "at": time.time(), "seconds": time.time() - _holder.get("since", time.time())})
+                note_grow(f"重い集計 {_holder.get('name')}", _holder.get("mb"), py_mb())
                 _holder.clear()
             _heavy.release()
 

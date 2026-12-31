@@ -660,7 +660,7 @@ class _Recorded:
     """
 
     def __init__(self, state_dir: Path, store: Store | None = None, user: int | None = None, users: list[int] | None = None,
-                 catch_up: bool = True):
+                 catch_up: bool | None = True):
         self.state_dir = Path(state_dir)
         self.by_user: dict[int, dict[str, int]] = defaultdict(lambda: defaultdict(int))
         self.points = _PairPoints(self.by_user)  # (人, ルーム) → pt (by_user と同じものを、別の形で見る。メモリを 2 重に使わない)
@@ -674,7 +674,7 @@ class _Recorded:
         try:
             if catch_up:
                 update_all_gift_senders(state_dir, s)  # 前に足したあとの新しい分だけ (ふだんは 10 分ごとに収集の合間に足してある)
-            else:
+            elif catch_up is False:  # (None: 何もしない。別のプロセスで数える時は、本体が足す)
                 from . import catchup
 
                 catchup.soon(state_dir)  # ページを開く時: 書き込みの順番を待たず、前に足した分で数える (新しい分は裏で足す)
@@ -1399,7 +1399,7 @@ def _run_base(state_dir: Path, limit: int, max_age: float) -> dict[str, Any]:
             return b[1]
         started = time.time()
         with memory.heavy():
-            base = _analyze_base(state_dir, limit)
+            base = _base_in_child(state_dir, limit) if BASE_IN_CHILD else _analyze_base(state_dir, limit)
         base["at"] = time.time()
         base["seconds"] = round(base["at"] - started, 1)
         cache = Path(state_dir) / "cache"
@@ -1413,6 +1413,68 @@ def _run_base(state_dir: Path, limit: int, max_age: float) -> dict[str, Any]:
                     pass
     memory.release()  # 数えるのに使った一時のメモリを OS に返す (数十 MB 増えたままにしない)
     return base
+
+
+BASE_IN_CHILD = True  # 土台を別のプロセスで数える (終われば、使ったメモリが全部 OS に戻る)
+BASE_CHILD_TIMEOUT = 3 * 3600  # 別のプロセスがこれより長くかかれば止める (秒)
+
+
+def _base_in_child(state_dir: Path, limit: int) -> dict[str, Any]:
+    """_analyze_base を別のプロセスで動かして、結果 (土台) を受け取る。
+
+    本体の中で数えると、Python が 0.8GB 増え、終わったあとも 0.3GB 戻らなかった (2026-12-30 の朝。そのあと 1.44GB のまま)。
+    別のプロセスなら、終わった時にメモリが全部戻り、本体の片付け (GC) が数えた分の dict をなぞることもない。
+    子の最大のメモリ (peak_mb) を結果に残す (サーバーで、本体と合わせて 2GB に収まるかを確かめるため)。
+    """
+    import subprocess
+    import sys
+
+    from . import catchup
+
+    sd = Path(state_dir)
+    catchup.soon(sd)  # 記録の新しい分は本体が裏で足す (子では足さない)
+    cache = sd / "cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    out = cache / f"analysis-base-run-{os.getpid()}-{time.time_ns()}.json"
+    root = str(Path(__file__).resolve().parent.parent)
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in (root, os.environ.get("PYTHONPATH", "")) if p))
+    code = "import sys; from showroom_keeper.research import _child_base; _child_base(sys.argv[1], int(sys.argv[2]), sys.argv[3])"
+    started = time.time()
+    try:
+        done = subprocess.run([sys.executable, "-c", code, str(sd), str(int(limit)), str(out)], env=env, capture_output=True,
+                              timeout=BASE_CHILD_TIMEOUT)
+        if done.returncode != 0 or not out.is_file():
+            tail = (done.stderr or b"").decode("utf-8", errors="replace").strip().splitlines()[-3:]
+            raise RuntimeError(f"別のプロセスで数えられませんでした (終了コード {done.returncode}): {' / '.join(tail)}")
+        base = json.loads(out.read_text(encoding="utf-8"))
+    finally:
+        for p in (out, out.with_name(out.name + ".part")):
+            try:
+                p.unlink()
+            except OSError:
+                pass
+    log.info("分析の土台を別のプロセスで数えました (%.0f 秒・子の最大のメモリ %s MB)", time.time() - started, base.get("peak_mb"))
+    return base
+
+
+def _child_base(state_dir: str, limit: int, out: str) -> None:
+    """別のプロセスの中身: 土台を数えて out に書く (本体の _base_in_child が呼ぶ)。"""
+    try:
+        os.nice(10)  # 視聴・管理画面を先にする
+    except OSError:
+        pass
+    base = _analyze_base(Path(state_dir), limit, catch_up=None)
+    peak = None
+    try:
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith("VmHWM:"):
+                peak = round(int(line.split()[1]) / 1024)
+    except (OSError, ValueError):
+        pass
+    base["peak_mb"] = peak
+    part = Path(out + ".part")
+    part.write_text(json.dumps(base, ensure_ascii=False), encoding="utf-8")
+    part.replace(out)
 
 
 SCAN_CHUNK = 50000  # 土台で user_room を一度に読む行数 (読むたびに読み込みを終えて、書き込み待ち (WAL) を本体に移せるようにする)
@@ -1600,13 +1662,13 @@ def _rec_names(s: Store, rec: _Recorded) -> None:
     _fill_temp(s.conn, "INSERT OR REPLACE INTO rname VALUES (?, ?)", sorted(rec.names.items()))
 
 
-def _analyze_base(state_dir: Path, limit: int) -> dict[str, Any]:
+def _analyze_base(state_dir: Path, limit: int, catch_up: bool | None = False) -> dict[str, Any]:
     """土台: 全ルームの「誰がどのルームにいくら送ったか」を 1 回だけ読んで、見るルームに関係ない集計を作る。
 
     人ごとのまとめ (u) とルームごとのまとめ (rs) は、見るルームごとの集計が読むので、cache の小さな DB に残す
     (research.db には入れない。写しやバックアップを大きくしないため)。
     """
-    rec = _Recorded(state_dir, catch_up=False)  # 記録の新しい分は裏で足す (書き込みの順番を待たない)
+    rec = _Recorded(state_dir, catch_up=catch_up)  # 記録の新しい分は裏で足す (書き込みの順番を待たない)
     cache = Path(state_dir) / "cache"
     cache.mkdir(parents=True, exist_ok=True)
     db_name = f"analysis-base-{time.time_ns()}.db"

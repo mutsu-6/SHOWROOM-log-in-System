@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from . import room_parts, selfcheck
+from . import memory, room_parts, selfcheck
 from .config import SETTINGS_KEYS, fold_support, normalize_room_key, save_settings
 from .status import LOGIN_KEY, fetch, read_live_stats
 
@@ -432,10 +432,12 @@ class AdminHandler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------ GET
     def do_GET(self) -> None:  # noqa: N802 - 標準の名前
         started = time.monotonic()
+        before = memory.py_mb()
         try:
             self._get()
         finally:
             selfcheck.note_page(urlparse(self.path).path, time.monotonic() - started)  # 開くのが遅い画面を、自己点検で見つける
+            memory.note_grow(f"画面 {urlparse(self.path).path}", before, memory.py_mb())  # Python を大きくした画面を、自己点検で見つける
             if urlparse(self.path).path not in POLLED:
                 room_parts.seen()  # 管理画面が使われている間は、ルームの部品を裏で作らない (開いたままの画面の読み直しは数えない)
 

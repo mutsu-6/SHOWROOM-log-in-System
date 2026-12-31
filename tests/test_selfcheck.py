@@ -446,3 +446,29 @@ def test_gc_note_inside_a_held_lock_does_not_stop_the_thread():
     assert done.wait(2)
     rows = log.summary(time.time())
     assert [(r["kind"], r["count"]) for r in rows] == [("gc", 1)] and rows[0]["max"] >= 9
+
+
+def test_memory_parts_and_growth_are_light_and_named():
+    """Python のメモリの内訳 (Python のもの・C の層・SQLite・入れ物の件数) と、Python を大きくした処理のまとめ。"""
+    import time
+
+    from showroom_keeper import listing, memory, selfcheck
+
+    listing._search_cache["試し"] = (0.0, [])
+    try:
+        started = time.perf_counter()
+        parts = selfcheck.mem_parts()
+        assert time.perf_counter() - started < 1.0
+        assert parts["blocks"] > 0 and len(parts["gc"]) == 3
+        assert parts["caches"] and selfcheck.cache_counts(limit=1000).get("listing._search_cache", 0) >= 1
+    finally:
+        listing._search_cache.pop("試し", None)
+    now = time.time()
+    memory.note_grow("画面 /api/x", 100.0, 105.0, now)  # 20MB より少ないので覚えない
+    memory.note_grow("画面 /api/x", 100.0, 160.0, now)
+    memory.note_grow("画面 /api/x", 100.0, 130.0, now)
+    memory.note_grow("重い集計 y", 100.0, 125.0, now)
+    rows = {r["name"]: r for r in selfcheck.grow_summary(now)}
+    assert rows["画面 /api/x"] == {"name": "画面 /api/x", "count": 2, "total_mb": 90, "max_mb": 60}
+    assert rows["重い集計 y"]["count"] == 1
+    assert memory.py_mb() is None or memory.py_mb() > 0

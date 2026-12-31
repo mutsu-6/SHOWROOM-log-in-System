@@ -18,6 +18,11 @@ def no_gift_updates(monkeypatch):
     from showroom_keeper import onlives
 
     onlives.clear()  # 配信中の一覧の使い回しを、前のテストから持ち込まない
+    from showroom_keeper import research
+
+    # 分析の土台は、テストではこのプロセスの中で数える (別のプロセスでは、テストで差し替えたものが見えないため)。
+    # 別のプロセスで数えるテストは test_research.py にある
+    monkeypatch.setattr(research, "BASE_IN_CHILD", False)
     from showroom_keeper import memory
 
     # テストを動かす機械のメモリの空きで、重い集計の後回しが変わらないようにする (後回しは、それを確かめるテストで決める)
