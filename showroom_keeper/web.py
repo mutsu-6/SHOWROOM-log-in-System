@@ -200,7 +200,7 @@ def build_overview(keeper: Any, cache: StatusCache) -> dict[str, Any]:
         "password": bool(cfg.web_password),
         "research_pause": _pause_view(),
         "version": _version(),
-        "alerts": build_alerts(state_dir, stats.get(LOGIN_KEY) or {}, time.time()),
+        **build_alerts(state_dir, stats.get(LOGIN_KEY) or {}, time.time()),
         "health": selfcheck.summary(),
     }
 
@@ -209,52 +209,77 @@ DISK_WARN_DAYS = 180  # ディスクがこの日数のうちにいっぱいに�
 BACKLOG_WARN_SHARE = 0.7  # 取り終わるまでに使う見込みが、収集を止めるまでの空きのこの割合を超えたら知らせる
 
 
-def build_alerts(state_dir: Path, login: dict[str, Any], now: float) -> list[str]:
-    """すぐ直す必要のあること (画面のいちばん上に赤い帯で出す)。ログイン切れ・ディスクの空き・バックアップの失敗・
-    収集が止まった・SHOWROOM に問い合わせを何度も止められた (仕組みが変わったか、断られている)。"""
+def build_alerts(state_dir: Path, login: dict[str, Any], now: float) -> dict[str, list[str]]:
+    """すぐ直す必要のあること (画面のいちばん上に出す)。ログイン切れ・ディスクの空き・バックアップの失敗・
+    収集が止まった・SHOWROOM に問い合わせを何度も止められた (仕組みが変わったか、断られている)。
+
+    戻り値: {"alerts": [...], "warnings": [...]}
+    - alerts: 赤い帯で出すもの (すぐ直す必要がある)
+    - warnings: 黄色の注意で出すもの (全部の写しは作れないが、小さな写しは作れている など)
+    """
     import shutil
 
     from . import backup, research, sweep
 
-    out = []
+    alerts: list[str] = []
+    warnings: list[str] = []
     if login.get("logged_in") is False:
-        out.append("SHOWROOM のログインが切れています。Mac で login し直して、ログイン状態をサーバーに送ってください")
+        alerts.append("SHOWROOM のログインが切れています。Mac で login し直して、ログイン状態をサーバーに送ってください")
     elif login.get("checked_at") and now - login["checked_at"] > 3 * float(login.get("check_interval") or 7200):
-        out.append("ログインの確認が途絶えています (視聴プログラムが止まっているかもしれません)")
+        alerts.append("ログインの確認が途絶えています (視聴プログラムが止まっているかもしれません)")
     try:
         free = shutil.disk_usage(state_dir).free
     except OSError:
         free = None
     if free is not None and free < sweep.DISK_MIN * 2:
-        out.append(f"ディスクの空きが {free / 2**30:.1f}GB しかありません"
+        alerts.append(f"ディスクの空きが {free / 2**30:.1f}GB しかありません"
                    f" ({sweep.DISK_MIN / 2**30:.0f}GB を切ると全ルームの収集が止まります)")
     elif free is not None:
         days = backup.disk_days_left(state_dir, free, now)
         if days is not None and days < DISK_WARN_DAYS:
             top = backup.growth(state_dir, now)[:1]
             most = f"。いちばん増えているのは {top[0][0]} (1 日 約 {top[0][1] / 1e6:.0f}MB)" if top and top[0][1] > 0 else ""
-            out.append(f"このままだと、ディスクがあと {days:.0f} 日ほどでいっぱいになります (空き {free / 2**30:.1f}GB{most})")
-        # 取り終わるまでの分は、ここ数日の増え方では見えない (取り終わると増え方が急に下がる) ので、別に見積もる
+            alerts.append(f"このままだと、ディスクがあと {days:.0f} 日ほどでいっぱいになります (空き {free / 2**30:.1f}GB{most})")
         left = backup.backlog(state_dir, now)
         if left and left["bytes"] > (free - sweep.DISK_MIN) * BACKLOG_WARN_SHARE:
-            out.append(f"貢献ランキングを取り終わるまでに、ディスクをあと約 {left['bytes'] / 2**30:.1f}GB 使う見込みです"
+            alerts.append(f"貢献ランキングを取り終わるまでに、ディスクをあと約 {left['bytes'] / 2**30:.1f}GB 使う見込みです"
                        f" (残り {left['pending']:,} 件・空き {free / 2**30:.1f}GB)。足りなくなりそうです")
     st = sweep.state()
     if st.get("enabled") and st.get("last_step_at") and not st.get("disk_low") and now - st["last_step_at"] > 3600:
-        out.append(f"全ルームの収集が {(now - st['last_step_at']) / 3600:.0f} 時間進んでいません (「{st.get('doing') or ''}」で止まっています)")
+        alerts.append(f"全ルームの収集が {(now - st['last_step_at']) / 3600:.0f} 時間進んでいません (「{st.get('doing') or ''}」で止まっています)")
     pauses = [p for p in research.THROTTLE.state()["pause_log"] if p["at"] > now - 86400]
     if len(pauses) >= 3:
-        out.append(f"SHOWROOM への問い合わせが、24 時間に {len(pauses)} 回止められました。"
+        alerts.append(f"SHOWROOM への問い合わせが、24 時間に {len(pauses)} 回止められました。"
                    "SHOWROOM の仕組みが変わったか、問い合わせを断られているかもしれません")
+
+    # 全部の写しと小さな写しの両方を確認
     last = backup.last_backup(state_dir)
-    if last and not last.get("ok"):
-        out.append(f"research.db のバックアップに失敗しました: {last.get('reason') or '理由不明'}")
-    elif last and now - float(last.get("at") or 0) > 2 * 86400:
-        out.append("research.db のバックアップが 2 日以上作られていません")
+    last_mini = backup.last_mini_backup(state_dir)
+    full_ok = last and last.get("ok")
+    full_recent = last and now - float(last.get("at") or 0) <= 2 * 86400
+    mini_ok = last_mini and last_mini.get("ok")
+    mini_recent = last_mini and now - float(last_mini.get("at") or 0) <= 2 * 86400
+
+    if last and not full_ok:
+        if mini_recent and mini_ok:
+            warnings.append(f"research.db の全部の写しに失敗しました: {last.get('reason') or '理由不明'} (小さな写しは作れています)")
+        else:
+            alerts.append(f"research.db のバックアップに失敗しました: {last.get('reason') or '理由不明'}")
+    elif last and not full_recent:
+        if mini_recent and mini_ok:
+            warnings.append("research.db の全部の写しが 2 日以上作られていません (小さな写しは作れています)")
+        else:
+            alerts.append("research.db のバックアップが 2 日以上作られていません")
+
+    if last_mini and not mini_ok:
+        alerts.append(f"小さな写しに失敗しました: {last_mini.get('reason') or '理由不明'}")
+    elif last_mini and not mini_recent:
+        alerts.append("小さな写しが 2 日以上作られていません")
+
     sent = backup.last_upload(state_dir)
     if sent and not sent.get("ok"):
-        out.append(f"バックアップをサーバーの外 (gs://{sent.get('bucket')}) に送れませんでした: {sent.get('reason') or '理由不明'}")
-    return out
+        alerts.append(f"バックアップをサーバーの外 (gs://{sent.get('bucket')}) に送れませんでした: {sent.get('reason') or '理由不明'}")
+    return {"alerts": alerts, "warnings": warnings}
 
 
 def _version() -> dict[str, Any]:

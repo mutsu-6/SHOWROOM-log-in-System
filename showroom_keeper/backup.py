@@ -47,6 +47,23 @@ LAST_FILE = "last.json"
 GCS_CHUNK = 16 << 20  # サーバーの外 (Google Cloud Storage) に送る時の 1 回の大きさ (256KB の倍数。メモリ 2GB でも小さく)
 GCS_FILE = "gcs.json"
 TOKEN_URL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
+MINI_LAST_FILE = "last_mini.json"
+MINI_KEEP = 7  # 小さな写しを残す数 (7 日分)
+
+# 取り直せない表 (SHOWROOM から取り直せない・後から作れない)
+MINI_TABLES = (
+    "event_progress",   # 開催中の 1 時間ごとの推移
+    "event_final",      # 終わる直前の細かい推移
+    "room_lives",       # 配信の記録
+    "room_daily",       # 配信の日ごとのまとめ
+    "forecast_log",     # 勝敗予想の材料
+    "user_looks",       # ギフターの見た目 (アバター・Class)
+    "cumulative_history",  # 累計ランキングの月ごとの値
+    "active_fans",      # 活発なファンの記録
+    "meta",             # 各種の設定と状態
+)
+MINI_BATCH = 50000  # 大きな表を写す時に、1 回に写す行数 (視聴を先にするため)
+MINI_SLEEP = 0.1  # 1 回ごとに待つ秒数 (視聴の処理を先にする)
 
 
 def backup_dir(state_dir: Path) -> Path:
@@ -406,3 +423,162 @@ def growth(state_dir: Path, now: float) -> list[tuple[str, float]]:
     first, last = hist[0][2], hist[-1][2]
     out = [(name, (last[name] - first.get(name, 0)) / days) for name in last]
     return sorted(out, key=lambda x: -x[1])
+
+
+# ============ 小さな写し (取り直せない表だけ) ============
+
+
+def last_mini_backup(state_dir: Path) -> dict[str, Any] | None:
+    """前回の小さな写しの結果 (管理画面用)。"""
+    try:
+        return json.loads((backup_dir(state_dir) / MINI_LAST_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _save_last_mini(state_dir: Path, result: dict[str, Any]) -> None:
+    folder = backup_dir(state_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    tmp = folder / f"{MINI_LAST_FILE}.tmp"
+    tmp.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, folder / MINI_LAST_FILE)
+
+
+def mini_copies(state_dir: Path) -> list[Path]:
+    """残っている小さな写し (新しい順)。"""
+    folder = backup_dir(state_dir)
+    return sorted(folder.glob("mini-*.db.gz"), key=lambda p: p.name, reverse=True)
+
+
+def _copy_table_batched(source: sqlite3.Connection, dest: sqlite3.Connection, table: str) -> int:
+    """表を少しずつ写す (視聴を先にするため)。写した行数を返す。表が無ければ 0。"""
+    try:
+        cols = source.execute(f"PRAGMA table_info({table})").fetchall()  # noqa: S608
+        if not cols:
+            return 0
+        col_names = ", ".join(c[1] for c in cols)
+        pk_cols = [c[1] for c in cols if c[5] > 0]
+        if not pk_cols:
+            pk_cols = [cols[0][1]]
+        order_by = ", ".join(pk_cols)
+    except sqlite3.Error:
+        return 0
+
+    total = 0
+    offset = 0
+    while True:
+        rows = source.execute(f"SELECT {col_names} FROM {table} ORDER BY {order_by} LIMIT {MINI_BATCH} OFFSET {offset}").fetchall()  # noqa: S608
+        if not rows:
+            break
+        placeholders = ", ".join("?" * len(cols))
+        dest.executemany(f"INSERT INTO {table}({col_names}) VALUES ({placeholders})", rows)  # noqa: S608
+        dest.commit()
+        total += len(rows)
+        offset += len(rows)
+        if len(rows) < MINI_BATCH:
+            break
+        time.sleep(MINI_SLEEP)
+    return total
+
+
+def _get_table_schema(con: sqlite3.Connection, table: str) -> str | None:
+    """表の作成 SQL を取得。"""
+    row = con.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
+    return row[0] if row else None
+
+
+def _get_index_schemas(con: sqlite3.Connection, table: str) -> list[str]:
+    """表の索引の作成 SQL を取得 (自動の索引は除く)。"""
+    rows = con.execute(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL", (table,)
+    ).fetchall()
+    return [r[0] for r in rows if r[0]]
+
+
+def mini_backup_research_db(state_dir: Path, keep: int = MINI_KEEP, now: float | None = None) -> dict[str, Any] | None:
+    """取り直せない表だけの小さな写しを作る。research.db が無ければ None。
+
+    全部の写しが作れない日も、小さな写しは作れる (必要な空きが少ない)。
+    収集を止めず、大きな表は少しずつ写す (MINI_BATCH 行ごとに MINI_SLEEP 秒待ち、視聴を先にする)。
+    戻り値は {ok, at, file, mb, raw_mb, seconds, rows, tables, reason}。
+    """
+    state_dir = Path(state_dir)
+    src = db_path(state_dir)
+    if not src.exists():
+        return None
+    now = time.time() if now is None else now
+    folder = backup_dir(state_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+
+    free = shutil.disk_usage(folder).free
+    if free < MIN_FREE:
+        result = {"ok": False, "at": now, "reason": f"作れなかった。ディスクの空きが足りません (空き {free / 1e9:.1f}GB)"}
+        log.warning("小さな写しをやめました: %s", result["reason"])
+        _save_last_mini(state_dir, result)
+        return result
+
+    name = datetime.fromtimestamp(now, JST).strftime("mini-%Y%m%d-%H%M.db.gz")
+    tmp_db = folder / f"mini-{datetime.fromtimestamp(now, JST).strftime('%Y%m%d-%H%M')}.db.tmp"
+    tmp_gz = folder / f"{name}.tmp"
+    started = time.time()
+    rows_total = 0
+    table_rows: dict[str, int] = {}
+
+    try:
+        tmp_db.unlink(missing_ok=True)
+        source = sqlite3.connect(f"file:{src}?mode=ro", uri=True, timeout=60)
+        dest = sqlite3.connect(str(tmp_db), timeout=60)
+        try:
+            dest.execute("PRAGMA journal_mode=WAL")
+            for table in MINI_TABLES:
+                schema = _get_table_schema(source, table)
+                if not schema:
+                    continue
+                dest.execute(schema)
+                for idx_sql in _get_index_schemas(source, table):
+                    dest.execute(idx_sql)
+                dest.commit()
+                rows = _copy_table_batched(source, dest, table)
+                table_rows[table] = rows
+                rows_total += rows
+            dest.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            source.close()
+            dest.close()
+
+        dest = sqlite3.connect(str(tmp_db))
+        try:
+            check = dest.execute("PRAGMA quick_check").fetchone()[0]
+        finally:
+            dest.close()
+        if check != "ok":
+            raise sqlite3.DatabaseError(f"小さな写しの確認で問題が見つかりました ({check})")
+
+        raw = tmp_db.stat().st_size
+        _compress(tmp_db, tmp_gz)
+        os.replace(tmp_gz, folder / name)
+    except Exception as e:  # noqa: BLE001
+        tmp_gz.unlink(missing_ok=True)
+        reason = str(e).splitlines()[0] if str(e) else type(e).__name__
+        result = {"ok": False, "at": now, "reason": reason}
+        log.warning("小さな写しに失敗しました: %s", result["reason"])
+        _save_last_mini(state_dir, result)
+        return result
+    finally:
+        tmp_db.unlink(missing_ok=True)
+        (tmp_db.with_name(tmp_db.name.replace(".tmp", ".tmp-wal"))).unlink(missing_ok=True)
+        (tmp_db.with_name(tmp_db.name.replace(".tmp", ".tmp-shm"))).unlink(missing_ok=True)
+
+    left = mini_copies(state_dir)
+    for old in left[max(keep, 1):]:
+        old.unlink(missing_ok=True)
+
+    mb = round((folder / name).stat().st_size / 1e6, 1)
+    result = {
+        "ok": True, "at": now, "file": name, "mb": mb, "raw_mb": round(raw / 1e6, 1),
+        "seconds": round(time.time() - started, 1), "rows": rows_total, "tables": table_rows,
+        "copies": min(len(left), max(keep, 1)),
+    }
+    log.info("小さな写しを作りました: %s (%.1f MB、縮める前 %.1f MB、%.0f 秒、%d 行)", name, mb, result["raw_mb"], result["seconds"], rows_total)
+    _save_last_mini(state_dir, result)
+    return result

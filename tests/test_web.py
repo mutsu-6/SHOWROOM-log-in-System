@@ -300,17 +300,19 @@ def test_alerts_for_login_disk_and_backup(tmp_path, monkeypatch):
     from showroom_keeper.web import build_alerts
 
     now = time.time()
-    assert build_alerts(tmp_path, {"logged_in": True, "checked_at": now, "check_interval": 7200}, now) == []
-    assert "切れています" in build_alerts(tmp_path, {"logged_in": False, "checked_at": now}, now)[0]
-    assert "途絶えて" in build_alerts(tmp_path, {"logged_in": True, "checked_at": now - 8 * 3600, "check_interval": 7200}, now)[0]
+    result = build_alerts(tmp_path, {"logged_in": True, "checked_at": now, "check_interval": 7200}, now)
+    assert result == {"alerts": [], "warnings": []}
+    assert "切れています" in build_alerts(tmp_path, {"logged_in": False, "checked_at": now}, now)["alerts"][0]
+    assert "途絶えて" in build_alerts(tmp_path, {"logged_in": True, "checked_at": now - 8 * 3600, "check_interval": 7200}, now)["alerts"][0]
     backup._save_last(tmp_path, {"ok": False, "at": now, "reason": "ディスクの空きが足りません"})
-    assert build_alerts(tmp_path, {}, now) == ["research.db のバックアップに失敗しました: ディスクの空きが足りません"]
+    result = build_alerts(tmp_path, {}, now)
+    assert result["alerts"] == ["research.db のバックアップに失敗しました: ディスクの空きが足りません"]
     backup._save_last(tmp_path, {"ok": True, "at": now - 3 * 86400})
-    assert "2 日以上" in build_alerts(tmp_path, {}, now)[0]
+    assert "2 日以上" in build_alerts(tmp_path, {}, now)["alerts"][0]
     backup._save_last(tmp_path, {"ok": True, "at": now})
     usage = namedtuple("usage", "total used free")
     monkeypatch.setattr(shutil, "disk_usage", lambda p: usage(10 << 30, 9 << 30, 1 << 30))
-    assert "1.0GB" in build_alerts(tmp_path, {}, now)[0]
+    assert "1.0GB" in build_alerts(tmp_path, {}, now)["alerts"][0]
 
 
 def test_alerts_for_stalled_sweep_pauses_and_disk_forecast(tmp_path, monkeypatch):
@@ -324,7 +326,8 @@ def test_alerts_for_stalled_sweep_pauses_and_disk_forecast(tmp_path, monkeypatch
     monkeypatch.setattr(shutil, "disk_usage", lambda p: usage(30 << 30, 20 << 30, 10 << 30))
     monkeypatch.setattr(sweep, "state", lambda: {"enabled": True, "last_step_at": now - 2 * 3600, "doing": "ルームの分析"})
     monkeypatch.setattr(research.THROTTLE, "pause_log", [{"at": now - 60}] * 3)
-    alerts = web.build_alerts(tmp_path, {}, now)
+    result = web.build_alerts(tmp_path, {}, now)
+    alerts = result["alerts"]
     assert any("2 時間進んでいません" in a for a in alerts)
     assert any("3 回止められました" in a for a in alerts)
     assert not any("いっぱい" in a for a in alerts)  # 7 日分たまるまでは見積もらない
@@ -335,14 +338,52 @@ def test_alerts_for_stalled_sweep_pauses_and_disk_forecast(tmp_path, monkeypatch
     assert backup.disk_days_left(tmp_path, 10 << 30, now) == pytest.approx(10, rel=0.01)
     monkeypatch.setattr(research.THROTTLE, "pause_log", [])
     monkeypatch.setattr(sweep, "state", lambda: {"enabled": False})
-    alerts = web.build_alerts(tmp_path, {}, now)
+    result = web.build_alerts(tmp_path, {}, now)
+    alerts = result["alerts"]
     assert len(alerts) == 1 and "あと 10 日ほど" in alerts[0]
     # 取り終わるまでの見込み: 空き 10GB で、収集を止めるまで 8GB。その 7 割 (5.6GB) を超えたら知らせる
     monkeypatch.setattr(backup, "backlog", lambda d, n: {"pending": 525307, "per_ranking": 5000, "bytes": 6 << 30})
-    alerts = web.build_alerts(tmp_path, {}, now)
+    result = web.build_alerts(tmp_path, {}, now)
+    alerts = result["alerts"]
     assert any("取り終わるまでに、ディスクをあと約 6.0GB" in a and "525,307 件" in a for a in alerts)
     monkeypatch.setattr(backup, "backlog", lambda d, n: {"pending": 1000, "per_ranking": 5000, "bytes": 5 << 20})
-    assert not any("取り終わる" in a for a in web.build_alerts(tmp_path, {}, now))
+    assert not any("取り終わる" in a for a in web.build_alerts(tmp_path, {}, now)["alerts"])
+
+
+def test_alerts_for_mini_backup_warnings(tmp_path, monkeypatch):
+    """小さな写しが作れている時は、全部の写しが作れなくても黄色の注意だけ。"""
+    import shutil
+    from collections import namedtuple
+
+    from showroom_keeper import backup, web
+
+    now = time.time()
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: usage(30 << 30, 20 << 30, 10 << 30))
+
+    # 全部の写しが失敗、小さな写しが成功 → 黄色の注意
+    backup._save_last(tmp_path, {"ok": False, "at": now, "reason": "空きが足りません"})
+    backup._save_last_mini(tmp_path, {"ok": True, "at": now})
+    result = web.build_alerts(tmp_path, {}, now)
+    assert not any("バックアップに失敗" in a for a in result["alerts"])  # 赤い警告ではない
+    assert any("全部の写しに失敗" in w and "小さな写しは作れています" in w for w in result["warnings"])
+
+    # 全部の写しが 2 日以上古い、小さな写しが成功 → 黄色の注意
+    backup._save_last(tmp_path, {"ok": True, "at": now - 3 * 86400})
+    result = web.build_alerts(tmp_path, {}, now)
+    assert not any("2 日以上" in a for a in result["alerts"])
+    assert any("2 日以上作られていません" in w and "小さな写しは作れています" in w for w in result["warnings"])
+
+    # 小さな写しも失敗 → 赤い警告
+    backup._save_last_mini(tmp_path, {"ok": False, "at": now, "reason": "エラー"})
+    result = web.build_alerts(tmp_path, {}, now)
+    assert any("2 日以上" in a for a in result["alerts"])
+    assert any("小さな写しに失敗" in a for a in result["alerts"])
+
+    # 小さな写しが 2 日以上古い → 赤い警告
+    backup._save_last_mini(tmp_path, {"ok": True, "at": now - 3 * 86400})
+    result = web.build_alerts(tmp_path, {}, now)
+    assert any("小さな写しが 2 日以上" in a for a in result["alerts"])
 
 
 def test_status_cache_does_not_wait_for_a_slow_showroom():
