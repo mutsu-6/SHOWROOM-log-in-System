@@ -47,12 +47,15 @@ for _ in $(seq 1 30); do
   if [ "$code" = "200" ] || [ "$code" = "401" ]; then
     echo "   管理画面が動いています"
     sudo docker compose logs --tail 15 showroom-keeper
-    # 更新のたびに作り直しの途中のファイルと古いイメージがたまり、ディスク (29GB) を食うので片付ける
-    # (3GB までは残す。ブラウザを入れる段の分 (使うブラウザだけにして 2.2GB ほど) まで消すと、次の更新でブラウザを
-    # 入れ直して 20 分ほど CPU とディスクが重くなる。古いものから消すので、前のイメージの段から消える。4 日で 5.9GB たまっていた)
-    # -a が無いと、どこからも指されていない切れ端しか消さず、3GB を超えてたまる (2026-11-13 に 4.7GB、空き 3.5GB まで減った)
-    sudo docker builder prune -a -f --max-used-space 3GB >/dev/null 2>&1 || true
-    sudo docker image prune -f >/dev/null 2>&1 || true
+    # 更新のたびに作り直しのキャッシュを全部消す。次のビルドは少し遅くなるが、ディスク (29GB) を空けておく方を優先する。
+    # 前は --max-used-space 3GB で 3GB まで残すつもりだった。Docker 29 では、この指定だと共有と印の付いたキャッシュが
+    # 消えず、出力も捨てていたので、4.9GB たまっても減らないことが見えなかった (2026-11-25 と 2026-12-19)。
+    echo "== 5. 作り直しのキャッシュを消します"
+    if ! sudo docker builder prune -a -f; then
+      echo "   キャッシュを消せませんでした。上のメッセージを確かめてください"
+    fi
+    sudo docker image prune -f || true
+    sudo docker system df
     echo "== 終わりました ($after)"
     exit 0
   fi

@@ -107,6 +107,20 @@ def test_backup_keeps_previous_copy_until_new_one_is_ready(tmp_path, monkeypatch
     assert [p.name for p in backup.copies(tmp_path)] == [r["file"]]
 
 
+def test_backup_keep_zero_makes_nothing_and_deletes_nothing(tmp_path):
+    # 残す数 0 は、新しい写しを作らない切り替え。今ある写しは、ディスクの写しを確かめるまで消さない
+    _fill(tmp_path, 10)
+    folder = backup.backup_dir(tmp_path)
+    folder.mkdir(parents=True)
+    old = folder / "research-20261114-0400.db.gz"
+    old.write_bytes(b"kept")
+    r = backup.backup_research_db(tmp_path, keep=0, now=1792000000)
+    assert r["ok"] and r["skipped"] and r["kept"] == 1
+    assert backup.copies(tmp_path) == [old]
+    assert old.read_bytes() == b"kept"
+    assert backup.last_backup(tmp_path)["skipped"] is True
+
+
 def test_backup_keeps_previous_copy_when_disk_is_short(tmp_path, monkeypatch):
     _fill(tmp_path, 10)
     folder = backup.backup_dir(tmp_path)

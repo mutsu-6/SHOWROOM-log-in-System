@@ -38,7 +38,7 @@ from .status import JST
 log = logging.getLogger("backup")
 
 BACKUP_DIR = "backup"
-KEEP = 1  # 残す写しの数 (古いものから消す。古い日は Google Cloud のディスクの写しで戻す)
+KEEP = 1  # 残す写しの数 (古いものから消す。古い日は Google Cloud のディスクの写しで戻す)。0 なら新しい写しは作らない
 MIN_FREE = 2 << 30  # 写しを作っている間も残しておくディスクの空き (全ルームの収集が止まる空き sweep.DISK_MIN と同じ 2GB)
 COMPRESS_LEVEL = 1  # gzip の強さ。サーバーで 300MB が 55 秒で 146MB。6 にしても 133MB で、時間は 2 倍以上
 COMPRESS_RATIO = 0.6  # 縮めた写しの大きさの見込み (元の何倍か。空きを確かめる時に、少し多めに見る)
@@ -130,6 +130,14 @@ def backup_research_db(state_dir: Path, keep: int = KEEP, now: float | None = No
     if not src.exists():
         return None
     now = time.time() if now is None else now
+    if keep <= 0:
+        # 新しい写しは作らない。今ある写しは消さない (ディスクの写しが毎日取れていると確かめるまで残す。2026-12-19)
+        kept = copies(state_dir)
+        result = {"ok": True, "at": now, "kept": len(kept), "skipped": True,
+                  "reason": "写しは作らない設定です (残す数 0)。今ある写しは消していません"}
+        log.info("research.db のバックアップは作りません: %s", result["reason"])
+        _save_last(state_dir, result)
+        return result
     folder = backup_dir(state_dir)
     folder.mkdir(parents=True, exist_ok=True)
     size = _db_size(src)
