@@ -22,13 +22,25 @@ def _event(s, eid, days_ago, rooms, reward=None):
             c.execute("INSERT OR REPLACE INTO event_info(event_id, at, reward_rank) VALUES (?, ?, ?)", (eid, NOW, reward))
 
 
+def _last_month_days(now=None):
+    """先月の 15 日 (日本時間) が、今から何日前か。"""
+    from datetime import datetime
+
+    from showroom_keeper.status import JST
+
+    d = datetime.fromtimestamp(NOW if now is None else now, JST)
+    y, m = (d.year, d.month - 1) if d.month > 1 else (d.year - 1, 12)
+    return ((NOW if now is None else now) - datetime(y, m, 15, 12, tzinfo=JST).timestamp()) / 86400
+
+
 def _db(tmp_path):
     gifter_analysis._cuts.clear()
     with Store(tmp_path) as s:
         s.set_meta("user_month_upto", True)  # 月の量を、貢献ランキングを入れるたびに足す
         s.upsert_rooms([{"room_id": r, "key": f"k{r}", "name": f"ルーム{r}"} for r in range(1, 5)], "live", NOW)
         # 7 は ルーム1 の推し (接戦で毎回大きく出す)。8 は ルーム2 が推しで、ルーム1 には少しだけ (付き合い投げ)
-        for i, days in enumerate((40, 70, 100, 130, 160)):
+        # いちばん新しい回は先月の 15 日 (総合力 = 先月の量。前は 40 日前で、月の初めの数日は先月に回が無く、並びが決まらなかった)
+        for i, days in enumerate((_last_month_days(), 70, 100, 130, 160)):
             _event(s, 10 + i, days, [(1, 100_000, [(7, 60_000), (8, 500), (9, 100)]), (2, 95_000, [(8, 50_000), (9, 200)]),
                                      (3, 20_000, [(9, 300)] + [(1000 + k, 10) for k in range(30)])])
     return tmp_path

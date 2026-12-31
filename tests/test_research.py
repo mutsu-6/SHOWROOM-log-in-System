@@ -1830,7 +1830,7 @@ def test_coverage_splits_confirmed_and_unchecked_rankings(tmp_path):
         c = research._coverage(s, now)
     m = [x for x in c["months"] if x["done"]][0]
     assert (m["done"], m["confirmed"], m["gone"], m["unchecked"]) == (3, 1, 1, 1)
-    assert c["years"][0]["unchecked"] == 1
+    assert [y for y in c["years"] if y["done"]][0]["unchecked"] == 1  # (年が変わったばかりの日は、今年の行に回が無い)
 
 
 def test_base_is_counted_in_another_process_with_the_same_result(collected, monkeypatch):
