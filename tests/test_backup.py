@@ -316,3 +316,75 @@ def test_backlog_estimates_space_until_all_rankings_are_taken(tmp_path):
     assert left["pending"] == 500 and left["per_ranking"] == 5000
     assert left["bytes"] == 500 * 5000 * 1.5  # 縮めた写しが半分の大きさで増える分を足す
     assert json.dumps(left)
+
+
+# ============ 小さな写しのテスト ============
+
+
+def _fill_mini_tables(state_dir, rows_per_table=100):
+    """小さな写しの対象表にテストデータを入れる。"""
+    from showroom_keeper.research_store import Store
+
+    with Store(state_dir) as s:
+        s.conn.execute("INSERT OR IGNORE INTO meta(k, v) VALUES ('test', 'value')")
+        for i in range(rows_per_table):
+            s.conn.execute("INSERT OR IGNORE INTO room_lives(room_id, started_at, live_id, last_seen, view_max) VALUES (?, ?, ?, ?, ?)",
+                          (i, i * 1000, i, time.time(), 100 + i))
+            s.conn.execute("INSERT OR IGNORE INTO room_daily(room_id, day, lives, view_max) VALUES (?, ?, ?, ?)",
+                          (i, f"2026-12-{i % 28 + 1:02d}", 1, 100 + i))
+            s.conn.execute("INSERT OR IGNORE INTO user_looks(user_id, avatar_id, class_level, at) VALUES (?, ?, ?, ?)", (i, i % 100, i % 5, time.time()))
+        s.conn.commit()
+
+
+def test_mini_backup_creates_small_copy(tmp_path):
+    _fill_mini_tables(tmp_path, rows_per_table=50)
+    r = backup.mini_backup_research_db(tmp_path, keep=7, now=1792000000)
+    assert r["ok"]
+    assert r["file"].startswith("mini-") and r["file"].endswith(".db.gz")
+    assert r["mb"] >= 0 and r["raw_mb"] >= 0  # テストデータが小さいと 0.0 になることがある
+    assert r["rows"] > 0
+    assert "meta" in r["tables"] and r["tables"]["meta"] > 0
+    found = backup.mini_copies(tmp_path)
+    assert len(found) == 1 and found[0].name == r["file"]
+    assert backup.last_mini_backup(tmp_path)["ok"]
+    assert (backup.backup_dir(tmp_path) / r["file"]).stat().st_size > 0  # ファイルは実際にある
+
+
+def test_mini_backup_keeps_only_newest_copies(tmp_path):
+    _fill_mini_tables(tmp_path, rows_per_table=10)
+    for day in range(10):
+        backup.mini_backup_research_db(tmp_path, keep=7, now=1792000000 + day * 86400)
+    names = sorted(p.name for p in backup.mini_copies(tmp_path))
+    assert len(names) == 7
+
+
+def test_mini_backup_copies_data_correctly(tmp_path):
+    _fill_mini_tables(tmp_path, rows_per_table=200)
+    r = backup.mini_backup_research_db(tmp_path, keep=7, now=1792000000)
+    assert r["ok"]
+    plain = tmp_path / "restored_mini.db"
+    with gzip.open(backup.backup_dir(tmp_path) / r["file"], "rb") as f, plain.open("wb") as out:
+        shutil.copyfileobj(f, out)
+    copy = sqlite3.connect(str(plain))
+    assert copy.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    rows = copy.execute("SELECT COUNT(*) FROM room_lives").fetchone()[0]
+    assert rows == 200
+    rows_meta = copy.execute("SELECT COUNT(*) FROM meta").fetchone()[0]
+    assert rows_meta >= 1
+    copy.close()
+
+
+def test_mini_backup_skips_without_db(tmp_path):
+    assert backup.mini_backup_research_db(tmp_path) is None
+
+
+def test_mini_backup_fails_when_disk_full(tmp_path, monkeypatch):
+    _fill_mini_tables(tmp_path, rows_per_table=10)
+
+    class Full:
+        free = 100
+
+    monkeypatch.setattr(backup.shutil, "disk_usage", lambda path: Full)
+    r = backup.mini_backup_research_db(tmp_path, now=1792000000)
+    assert r["ok"] is False and "空き" in r["reason"]
+    assert backup.last_mini_backup(tmp_path)["ok"] is False

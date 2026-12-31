@@ -362,6 +362,8 @@ a.tile:hover { text-decoration: none; border-color: color-mix(in srgb, var(--inf
 .tile.ok { border-left: 4px solid var(--ok); } .tile.warn { border-left: 4px solid var(--warn); } .tile.bad { border-left: 4px solid var(--accent); }
 .alerts { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent); border-radius: var(--radius); padding: 10px 14px; margin: 10px 16px 0; font-weight: 600; }
 .alerts div + div { margin-top: 4px; }
+.warnings { background: #fff9e6; color: #b8860b; border: 1px solid #daa520; border-radius: var(--radius); padding: 10px 14px; margin: 10px 16px 0; font-weight: 600; }
+.warnings div + div { margin-top: 4px; }
 .cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
 .cols .card h3:first-child { margin-top: 0; }
 .mini { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
@@ -425,6 +427,8 @@ td a.name-link, td a { word-break: break-word; }
 .feed .dot-new { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--info); margin-right: 6px; vertical-align: 2px; }
 .feed-urgent { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent); border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; font-weight: 600; }
 .feed-urgent div + div { margin-top: 4px; }
+.feed-warn { background: #fff9e6; color: #b8860b; border: 1px solid #daa520; border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; font-weight: 600; }
+.feed-warn div + div { margin-top: 4px; }
 .feed-filters { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
 .feed-filters button { border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 999px; padding: 4px 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
 .feed-filters button.on { background: var(--text); color: var(--bg); border-color: var(--text); }
@@ -475,6 +479,7 @@ td a.name-link, td a { word-break: break-word; }
   </nav>
 </header>
 <div class="alerts" id="alerts" hidden></div>
+<div class="warnings" id="warnings" hidden></div>
 
 <main>
   <!-- ホーム -->
@@ -2612,8 +2617,11 @@ function renderOverview() {
     <span class="pill ${browserCls}" title="視聴用ブラウザの状態">ブラウザ: ${esc(o.browser)}</span>${pausePill(o.research_pause)}${versionPill(o.version)}${healthPill(o.health)}`;
   renderVersion(o.version);
   const alerts = o.alerts || [];
+  const warnings = o.warnings || [];
   $("#alerts").hidden = !alerts.length;
   $("#alerts").innerHTML = alerts.map((a) => `<div>⚠ ${esc(a)}</div>`).join("");
+  $("#warnings").hidden = !warnings.length;
+  $("#warnings").innerHTML = warnings.map((w) => `<div>⚠ ${esc(w)}</div>`).join("");
   $("#rooms").innerHTML = o.rooms.length ? o.rooms.map(roomCard).join("") : `
     <div class="empty" style="grid-column:1/-1">視聴するルームがありません。<br><a class="btn primary" href="#settings">ルームを追加する</a></div>`;
   $("#rec-count").textContent = o.recording.length;
@@ -5180,8 +5188,10 @@ function renderHomeFeed() {
     : `<div class="hint" style="margin-top:0">直近 ${feed.data.hours} 時間の出来事はまだありません。<a href="#notices">お知らせ ›</a></div>`;
 }
 function renderNotices() {
-  const d = feed.data, alerts = (overview && overview.alerts) || [];
-  $("#f-urgent").innerHTML = alerts.length ? `<div class="feed-urgent"><div>今すぐ直すこと</div>${alerts.map((a) => `<div>⚠ ${esc(a)}</div>`).join("")}</div>` : "";
+  const d = feed.data, alerts = (overview && overview.alerts) || [], warnings = (overview && overview.warnings) || [];
+  let urgent = alerts.length ? `<div class="feed-urgent"><div>今すぐ直すこと</div>${alerts.map((a) => `<div>⚠ ${esc(a)}</div>`).join("")}</div>` : "";
+  if (warnings.length) urgent += `<div class="feed-warn"><div>注意</div>${warnings.map((w) => `<div>⚠ ${esc(w)}</div>`).join("")}</div>`;
+  $("#f-urgent").innerHTML = urgent;
   if (!d) return;
   const count = (k) => k[0] === "all" ? d.items.length : d.items.filter((x) => k[2].includes(x.kind)).length;
   $("#f-filters").innerHTML = FEED_KINDS.map((k) => `<button type="button" data-f="${k[0]}" class="${feed.filter === k[0] ? "on" : ""}">${k[1]}<span class="n">${num(count(k))}</span></button>`).join("");
