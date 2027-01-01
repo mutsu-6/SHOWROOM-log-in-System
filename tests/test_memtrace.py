@@ -18,8 +18,8 @@ def test_trace_names_the_line_that_keeps_things(tmp_path):
 
     def leak():
         while not stop.is_set():
-            _kept.extend({"n": i} for i in range(2000))  # ため込む行
-            time.sleep(0.01)
+            _kept.extend({"n": i} for i in range(200))  # ため込む行
+            time.sleep(0.02)
 
     th = threading.Thread(target=leak, daemon=True)
     th.start()
@@ -31,6 +31,8 @@ def test_trace_names_the_line_that_keeps_things(tmp_path):
         _kept.clear()
     assert "error" not in out and out["kept_mb"] > 0 and out["stopped"] is None
     assert out["top"][0]["where"].startswith("test_memtrace.py:")
+    grow = out["growing"]
+    assert grow and grow[0]["where"].startswith("test_memtrace.py:") and len(grow[0]["steps"]) == 2  # どの間でも増えた
     assert memtrace.last(tmp_path)["top"][0]["where"] == out["top"][0]["where"]
     import tracemalloc
 
@@ -54,3 +56,10 @@ def test_trace_starts_only_when_it_is_safe(tmp_path, monkeypatch):
     (tmp_path / "cache" / memtrace.FILE).write_text('{"at": %f}' % _at(13))
     assert memtrace.due(tmp_path, _at(14)) == "前の測定から間がない"
     assert not memtrace.maybe_start(tmp_path, _at(14))
+
+
+def test_growing_keeps_only_lines_that_grew_in_every_step():
+    diffs = [{"a.py:1": (10, 1000), "b.py:2": (5, 500), "c.py:3": (-3, -300)},
+             {"a.py:1": (12, 1200), "b.py:2": (-5, -500), "c.py:3": (3, 300)}]
+    assert [r["where"] for r in memtrace._growing(diffs)] == ["a.py:1"]
+    assert memtrace._growing(diffs[:1]) == []

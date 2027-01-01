@@ -105,6 +105,37 @@ def _stop_reason(traced_mb: float) -> str | None:
     return None
 
 
+MARKS = (0.4, 0.7, 1.0)  # 写しを取る時 (測る長さに対する割合)。写しの間ごとに、行ごとの増え方をくらべる
+
+
+def _filtered(snap: Any) -> Any:
+    return snap.filter_traces((tracemalloc.Filter(False, tracemalloc.__file__),))
+
+
+def _where(st: Any) -> str:
+    return f"{Path(st.traceback[0].filename).name}:{st.traceback[0].lineno}"
+
+
+def _growing(diffs: list[dict[str, tuple[int, int]]]) -> list[dict[str, Any]]:
+    """どの写しの間でも、ものの数が増え続けた行 (ため込んでいる疑いが強い)。増えた数の合計の多い順。
+
+    終わりに残っているもの (top) には、上限のある使い回しを作り直した分も入り、少しずつため込む分 (1 時間 35MB なら 10 分で約 6MB) が
+    埋もれる。作り直しは増えたり減ったりするが、ため込みはどの間でも増える (2027-01-01 の 1 回目の結果を見て足した)。"""
+    if len(diffs) < 2:
+        return []
+    keys = set(diffs[0])
+    for d in diffs[1:]:
+        keys &= set(d)
+    rows = []
+    for k in keys:
+        counts = [d[k][0] for d in diffs]
+        if min(counts) > 0:
+            rows.append({"where": k, "count": sum(counts), "mb": round(sum(d[k][1] for d in diffs) / 2**20, 3),
+                         "steps": counts})
+    rows.sort(key=lambda r: -r["count"])
+    return rows[:TOP]
+
+
 def run(state_dir: Path, window: float = WINDOW, poll: float = POLL) -> dict[str, Any]:
     """WINDOW 秒だけ tracemalloc を動かし、終わりに残っているものを作った行ごとに数えて、ファイルに書く。"""
     global _running
@@ -114,18 +145,30 @@ def run(state_dir: Path, window: float = WINDOW, poll: float = POLL) -> dict[str
     peak = 0.0
     try:
         tracemalloc.start(FRAMES)
-        while time.time() - started < window:
-            time.sleep(min(poll, max(0.0, window - (time.time() - started))))
+        marks = [window * f for f in MARKS]  # 途中の写しを取る時 (測り始めからの秒)
+        diffs: list[dict[str, tuple[int, int]]] = []  # 写しと写しの間に、行ごとに増えた (数, バイト)
+        prev = None
+        snap_seconds = 0.0
+        while True:
+            elapsed = time.time() - started
+            if marks and elapsed >= marks[0]:
+                marks.pop(0)
+                t0 = time.perf_counter()
+                cur = _filtered(tracemalloc.take_snapshot())
+                snap_seconds = max(snap_seconds, time.perf_counter() - t0)
+                if prev is not None:
+                    diffs.append({_where(st): (st.count_diff, st.size_diff) for st in cur.compare_to(prev, "lineno")})
+                prev = cur
+            if elapsed >= window:
+                break
+            time.sleep(min(poll, max(0.05, (marks[0] if marks else window) - elapsed)))
             traced, top_traced = tracemalloc.get_traced_memory()
             peak = max(peak, top_traced / 2**20)
             reason = _stop_reason(traced / 2**20)
             if reason:
                 break
-        t0 = time.perf_counter()
-        snap = tracemalloc.take_snapshot()
-        snap_seconds = time.perf_counter() - t0
+        snap = prev if prev is not None and not reason else _filtered(tracemalloc.take_snapshot())
         tracemalloc.stop()  # 記録をすぐ捨てる (数えるのは写しで)
-        snap = snap.filter_traces((tracemalloc.Filter(False, tracemalloc.__file__),))
         t0 = time.perf_counter()
         stats = snap.statistics("lineno")
         count_seconds = time.perf_counter() - t0
@@ -135,10 +178,10 @@ def run(state_dir: Path, window: float = WINDOW, poll: float = POLL) -> dict[str
                "py_mb_after": round(memory.py_mb() or 0) or None,
                "kept_mb": round(total / 2**20, 1), "traced_peak_mb": round(peak, 1),
                "snapshot_seconds": round(snap_seconds, 2), "count_seconds": round(count_seconds, 2),
-               "top": [{"where": f"{Path(st.traceback[0].filename).name}:{st.traceback[0].lineno}",
-                        "file": st.traceback[0].filename, "mb": round(st.size / 2**20, 2), "count": st.count}
-                       for st in stats[:TOP]]}
-        del snap, stats
+               "top": [{"where": _where(st), "file": st.traceback[0].filename, "mb": round(st.size / 2**20, 2), "count": st.count}
+                       for st in stats[:TOP]],
+               "growing": _growing(diffs)}
+        del snap, stats, prev
     except Exception as e:  # noqa: BLE001 - 測れなくても本体は止めない
         if tracemalloc.is_tracing():
             tracemalloc.stop()

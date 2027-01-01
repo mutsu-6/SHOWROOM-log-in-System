@@ -17,6 +17,8 @@ def _setup(tmp_path, monkeypatch):
     monkeypatch.setattr(listing, "_user_cache", {})
     monkeypatch.setattr(listing, "_name_misses", {})
     monkeypatch.setattr(listing, "LISTENERS_TTL", 0)  # 一覧を使い回さない (テストの中で記録を足して、すぐ確かめるため)
+    monkeypatch.setattr(listing, "WARM_EVERY", 0)  # 先に数えておく間隔も空けない
+    monkeypatch.setattr(listing, "WARM_IDLE", 0)
     monkeypatch.setattr(listing, "gift_catalog", lambda state_dir, rooms=None: {
         1: {"gift_name": "星", "point": 1, "free": True}, 100: {"gift_name": "花火", "point": 100, "free": False}})
     now = time.time()
@@ -505,3 +507,29 @@ def test_listener_lists_are_kept_as_json_and_only_a_few(tmp_path, monkeypatch):
         listing.listeners_json(tmp_path, days)
     assert sorted(k[1] or 0 for k in listing._listeners_cache) == [0, 30]
     assert listing.list_listeners(tmp_path)["total"] == 2
+
+
+def test_warm_listeners_only_hourly_when_viewed_and_rarely_when_not(tmp_path, monkeypatch):
+    """ギフターの一覧を先に数えるのは、最近開いていれば 1 時間ごと、開いていなければ 5 時間ごと (前は 10 分ごとで、
+    そのたびに本体で一時的に最大 281MB 使っていた。2027-01-01)。"""
+    _setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(listing, "_listeners_cache", {})
+    monkeypatch.setattr(listing, "WARM_EVERY", 3600)
+    monkeypatch.setattr(listing, "WARM_IDLE", 5 * 3600)
+    monkeypatch.setattr(listing, "_listeners_viewed", 0.0)
+    calls = []
+    real = listing._list_listeners
+    monkeypatch.setattr(listing, "_list_listeners", lambda *a: calls.append(a) or real(*a))
+    now = time.time()
+    listing.warm_listeners(tmp_path, now)  # 前の結果が無いので数える
+    listing.warm_listeners(tmp_path, now + 2 * 3600)  # 開いていないので 5 時間までは数えない
+    assert len(calls) == 1
+    listing.warm_listeners(tmp_path, now + 5 * 3600 + 1)
+    assert len(calls) == 2
+    monkeypatch.setattr(listing, "LISTENERS_TTL", 60)
+    listing.listeners_json(tmp_path)  # 開いた (前の結果をすぐ返す)
+    at = listing._listeners_cache[(str(tmp_path), None, None)][0]
+    listing.warm_listeners(tmp_path, at + 600)  # 10 分では数えない
+    assert len(calls) == 2
+    listing.warm_listeners(tmp_path, at + 3601)  # 開いていれば 1 時間で数える
+    assert len(calls) == 3
