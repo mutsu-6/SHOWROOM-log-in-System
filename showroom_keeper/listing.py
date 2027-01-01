@@ -738,12 +738,24 @@ LISTENERS_KEEP = 4  # 覚えておく一覧の数 (すべての期間・24 時�
 LISTENERS_STALE = 6 * 3600  # これより古い結果は返さずに数え直す (収集の合間に先に数えておくので、ふだんは古くならない)
 _listeners_lock = threading.Lock()
 _listeners_running: set[tuple[str, Any, Any]] = set()
+# 先に数えておく間隔 (秒)。前は収集の合間 (10 分ごと) に毎回数え直していて、そのたびに本体で一時的に最大 281MB 使っていた
+# (2027-01-01 の memtrace。1 日 144 回の山で、C の層に返しきれない空きが約 200MB 残った)。
+# 一覧を最近 (VIEWED 秒以内に) 開いていれば 1 時間ごと、開いていなければ WARM_IDLE ごと (LISTENERS_STALE より短いので、
+# 開いた時は、いつも前の結果をすぐ出して裏で数え直す。待たせない)
+WARM_EVERY = 3600
+WARM_IDLE = 5 * 3600
+VIEWED = 24 * 3600
+_listeners_viewed = 0.0  # ギフターの一覧 (すべての期間) を最後に開いた時刻
 
 
-def warm_listeners(state_dir: Path) -> None:
+def warm_listeners(state_dir: Path, now: float | None = None) -> None:
     """収集の合間に、ギフターの一覧 (すべての期間) を先に数えておく (開いた人を待たせない)。"""
     key = (str(state_dir), None, None)
-    cached = key in _listeners_cache
+    now = time.time() if now is None else now
+    hit = _listeners_cache.get(key)
+    cached = hit is not None
+    if cached and now - hit[0] < (WARM_EVERY if now - _listeners_viewed < VIEWED else WARM_IDLE):
+        return  # まだ新しい
     if cached and memory.tight():
         return  # メモリの空きが少ない時 (視聴のブラウザと重なった時) は、前の結果のまま次の機会に
     with memory.heavy(wait=not cached) as got:
@@ -763,7 +775,10 @@ def list_listeners(state_dir: Path, days: float | None = None, room: str | None 
 
 def listeners_json(state_dir: Path, days: float | None = None, room: str | None = None) -> bytes:
     """list_listeners を、画面に送る JSON のバイト列で (覚えている形のまま送る。送るたびに作り直さない)。"""
+    global _listeners_viewed
     key = (str(state_dir), days or None, room or None)
+    if key[1:] == (None, None):
+        _listeners_viewed = time.time()
     hit = _listeners_cache.get(key)
     if hit and time.time() - hit[0] < LISTENERS_TTL:
         return hit[1]
