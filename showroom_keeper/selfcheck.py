@@ -547,7 +547,7 @@ class Checker:
         now = self._clock()
         found: list[dict[str, Any]] = []
         for step in (self._errors, self._memory, self._wal, self._workers, self._freshness, self._leaks, self._leftovers,
-                     self._heavy_work):
+                     self._heavy_work, self._memtrace):
             try:
                 step(now, found)
             except Exception as e:  # noqa: BLE001 - 1 つの点検の失敗で、ほかの点検を止めない
@@ -562,6 +562,12 @@ class Checker:
         return found
 
     # ---------------------------------------------------------------- 1 つずつの点検
+    def _memtrace(self, now: float, found: list[dict[str, Any]]) -> None:
+        """Python が大きくなる原因の測定 (memtrace。1 日 1 回・10 分だけ。始めてよい時だけ始める)。"""
+        from . import memtrace
+
+        memtrace.maybe_start(self.state_dir, now)
+
     def _errors(self, now: float, found: list[dict[str, Any]]) -> None:
         for e in ERRORS.summary(now, limit=50):
             if e["level"] == "error":
@@ -807,7 +813,13 @@ class Checker:
                 "fixes": [f for f in self.fixes if f["at"] > now - 7 * 86400][:20], "restarts": self.restarts,
                 "errors": ERRORS.summary(now), "memory": dict(self.memory), "pruned": self.pruned,
                 "slow": SLOW.summary(now), "load": dict(self.load), "grows": grow_summary(now),
-                "mem_history": list(self.mem_history)}
+                "mem_history": list(self.mem_history), "memtrace": self._memtrace_view()}
+
+    def _memtrace_view(self) -> dict[str, Any] | None:
+        from . import memtrace
+
+        got = memtrace.last(self.state_dir)
+        return {**got, "top": (got.get("top") or [])[:15]} if got else None
 
     def run_forever(self, stop: threading.Event) -> None:
         if stop.wait(FIRST_CHECK):

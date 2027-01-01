@@ -23,6 +23,9 @@ def no_gift_updates(monkeypatch):
     # 分析の土台は、テストではこのプロセスの中で数える (別のプロセスでは、テストで差し替えたものが見えないため)。
     # 別のプロセスで数えるテストは test_research.py にある
     monkeypatch.setattr(research, "BASE_IN_CHILD", False)
+    from showroom_keeper import memtrace
+
+    monkeypatch.setattr(memtrace, "ENABLED", False)  # メモリの測定 (10 分) をテストの中で始めない
     from showroom_keeper import memory
 
     # テストを動かす機械のメモリの空きで、重い集計の後回しが変わらないようにする (後回しは、それを確かめるテストで決める)
