@@ -522,6 +522,13 @@ class AdminHandler(BaseHTTPRequestHandler):
 
                 self._json(research.room_period_ranking(self._state_dir(), q.get("year") or None, q.get("month") or None,
                                                         min(500, int(q.get("limit") or research.PERIOD_LIMIT))))
+            elif url.path == "/api/research/room_contributors":  # 1 つのルームの貢献者を、年または月で出す
+                from . import research
+
+                room = normalize_room_key(q.get("room", "")) if q.get("room") else ""
+                self._json(research.room_contributor_ranking(
+                    self._state_dir(), room, q.get("year") or None, q.get("month") or None,
+                    min(500, int(q.get("limit") or research.PERIOD_LIMIT))))
             elif url.path == "/api/research/power":
                 from . import gifter_status
                 from .research_store import Store

@@ -406,6 +406,19 @@ def test_room_period_ranking_uses_indexes(traced):
     check(traced, run)
 
 
+def test_room_contributor_ranking_uses_indexes(traced):
+    """ルームの貢献者は、contributions と room_events と users を全部読まない。"""
+    def run(d):
+        research._room_contrib_cache.clear()
+        choices = research.room_contributor_ranking(d, "k2")
+        research.room_contributor_ranking(d, "k2", year="all")
+        if choices["years"]:
+            research.room_contributor_ranking(d, "2", year=str(choices["years"][0]))
+            month = choices["months"][str(choices["years"][0])][0]
+            research.room_contributor_ranking(d, "k2", month=month)
+    check(traced, run)
+
+
 def test_news_does_not_read_whole_tables(traced):
     from showroom_keeper import news
 

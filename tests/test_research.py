@@ -1800,6 +1800,68 @@ def test_room_period_ranking_by_year_and_month(tmp_path):
     assert research.room_period_ranking(tmp_path, year="2020") is year
 
 
+def test_room_contributor_ranking_by_year_and_month(tmp_path):
+    """ルームの貢献者は、そのルームで終わったイベントの貢献ポイント。ほかのルーム・開催中・退会した人は入れない。"""
+    jan = datetime(2020, 1, 15, 12, tzinfo=JST).timestamp()
+    june = datetime(2020, 6, 15, 12, tzinfo=JST).timestamp()
+    old = datetime(2019, 12, 31, 23, 30, tzinfo=JST).timestamp()
+    new_year = datetime(2020, 1, 1, 0, 30, tzinfo=JST).timestamp()
+    future = datetime(2099, 1, 1, tzinfo=JST).timestamp()
+    with Store(tmp_path) as s:
+        s.upsert_rooms([{"room_id": 1, "key": "k1", "name": "部屋1"}, {"room_id": 2, "key": "k2", "name": "部屋2"}], "event", NOW)
+        s.upsert_events([
+            {"event_id": 1, "name": "一月", "start": jan - 86400, "end": jan},
+            {"event_id": 2, "name": "六月", "start": june - 86400, "end": june},
+            {"event_id": 3, "name": "大晦日", "start": old - 86400, "end": old},
+            {"event_id": 4, "name": "元日", "start": new_year - 86400, "end": new_year},
+            {"event_id": 5, "name": "未来", "start": future - 86400, "end": future},
+            {"event_id": 6, "name": "開催中", "start": NOW - 86400, "end": NOW + 86400},
+        ])
+        s.set_contributions(1, 1, [
+            {"user_id": 10, "name": "一年", "point": 100, "rank": 1},
+            {"user_id": 11, "name": "六月だけ", "point": 0, "rank": 2},
+            {"user_id": 12, "name": "退会済みユーザー", "point": 50000, "rank": 3},
+        ], NOW, True)
+        s.set_contributions(2, 1, [
+            {"user_id": 10, "name": "一年", "point": 50, "rank": 2},
+            {"user_id": 11, "name": "六月だけ", "point": 200, "rank": 1},
+            {"user_id": 13, "name": "推測", "point": 10, "rank": 3, "guessed": True},
+        ], NOW, True)
+        s.set_contributions(3, 1, [{"user_id": 14, "name": "去年", "point": 500, "rank": 1}], NOW, True)
+        s.set_contributions(4, 1, [{"user_id": 10, "name": "一年", "point": 7, "rank": 1}], NOW, True)
+        s.set_contributions(5, 1, [{"user_id": 10, "name": "一年", "point": 99999, "rank": 1}], NOW, True)
+        s.set_contributions(6, 1, [{"user_id": 10, "name": "一年", "point": 70000, "rank": 1}], NOW, False)
+        s.set_contributions(1, 2, [{"user_id": 10, "name": "一年", "point": 8000, "rank": 1}], NOW, True)
+    missing = research.room_contributor_ranking(tmp_path, "ない部屋", year="2020")
+    assert missing["found"] is False
+    empty = research.room_contributor_ranking(tmp_path, "k1")
+    assert empty["found"] is True and empty["period"] is None and empty["rows"] == []
+    assert empty["years"] == [2020, 2019] and 2099 not in empty["years"]
+    assert empty["months"]["2020"] == ["2020-01", "2020-06"]
+    assert empty["months"]["2019"] == ["2019-12"]
+    year = research.room_contributor_ranking(tmp_path, "k1", year="2020")
+    assert [(r["user_id"], r["points"], r["events"], r["rank"]) for r in year["rows"]] == [
+        (11, 200, 1, 1), (10, 157, 3, 2), (13, 10, 1, 3)]
+    assert year["total"] == 3
+    june_rows = research.room_contributor_ranking(tmp_path, "k1", month="2020-06")
+    assert [(r["user_id"], r["points"]) for r in june_rows["rows"]] == [(11, 200), (10, 50), (13, 10)]
+    jan_rows = research.room_contributor_ranking(tmp_path, "1", month="2020-01")
+    assert [(r["user_id"], r["points"], r["events"]) for r in jan_rows["rows"]] == [(10, 107, 2)]
+    old_year = research.room_contributor_ranking(tmp_path, "k1", year="2019")
+    assert [(r["name"], r["points"]) for r in old_year["rows"]] == [("去年", 500)]
+    all_rows = research.room_contributor_ranking(tmp_path, "k1", year="all")
+    assert [(r["user_id"], r["points"]) for r in all_rows["rows"]] == [(14, 500), (11, 200), (10, 157), (13, 10)]
+    other = research.room_contributor_ranking(tmp_path, "k2", year="2020")
+    assert [(r["user_id"], r["points"]) for r in other["rows"]] == [(10, 8000)]
+    with pytest.raises(ValueError):
+        research.room_contributor_ranking(tmp_path, "k1", year="20")
+    with pytest.raises(ValueError):
+        research.room_contributor_ranking(tmp_path, "k1", month="2020-13")
+    with pytest.raises(ValueError):
+        research.room_contributor_ranking(tmp_path, "")
+    assert research.room_contributor_ranking(tmp_path, "k1", year="2020") is year
+
+
 def test_weekly_numbers_for_the_report(tmp_path):
     """週の数字: 記録の大きさ・.gz の数・取得の結果の内訳を数え、報告に貼る文を作る。30 分は使い回す。"""
     now = time.time()
