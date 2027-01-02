@@ -352,7 +352,8 @@ def host_is_loopback(host_header: str | None) -> bool:
 
 # 管理画面を開いたままにすると、決まった間隔で読み直す要求 (15 秒・3 秒・60 秒ごと)。人が使っている印 (room_parts.seen) には数えない。
 # 前は数えていたので、誰かが画面を開いている間は、ルームの部品や地力を裏でいつまでも作れなかった (2026-10-21 に Cursor が見つけた)
-POLLED = {"/api/overview", "/api/logs", "/api/feed", "/api/research/status", "/api/research/collect", "/api/gift_plan"}
+POLLED = {"/api/overview", "/api/logs", "/api/feed", "/api/research/status", "/api/research/collect", "/api/gift_plan",
+          "/api/timeline/room", "/api/timeline/history"}  # タイムラインの配信待ち・つなぎ直し
 
 
 class AdminHandler(BaseHTTPRequestHandler):
@@ -579,6 +580,23 @@ class AdminHandler(BaseHTTPRequestHandler):
                 from . import live_contrib
 
                 self._json(live_contrib.event_live(self._state_dir(), q.get("event", "")))
+            elif url.path == "/timeline" or url.path.startswith("/api/timeline/"):  # 配信中のコメントとギフト (受け取るのはブラウザ)
+                from . import timeline
+
+                gz_ok = accepts_gzip(self.headers.get("Accept-Encoding"))
+                if url.path == "/timeline":
+                    raw, gz = timeline.page_bytes()
+                    ctype, headers = "text/html; charset=utf-8", {"Content-Security-Policy": timeline.CSP, "Vary": "Accept-Encoding"}
+                else:
+                    raw = json.dumps(timeline.handle(url.path, q, self._settings(), self._state_dir()),
+                                     ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                    gz_ok = gz_ok and len(raw) > 4096
+                    gz = gzip.compress(raw, 5, mtime=0) if gz_ok else b""
+                    ctype, headers = "application/json; charset=utf-8", {"Vary": "Accept-Encoding"}
+                if gz_ok:
+                    self._send(200, gz, ctype, {**headers, "Content-Encoding": "gzip"})
+                else:
+                    self._send(200, raw, ctype, headers)
             elif url.path == "/api/feed":
                 from . import feed
 
