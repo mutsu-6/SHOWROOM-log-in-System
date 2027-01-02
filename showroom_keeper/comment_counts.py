@@ -116,6 +116,17 @@ class CommentCounter:
             self._saved[room] = load(self.state_dir, room)
         return self._saved[room]
 
+    def done(self, room: str) -> None:
+        """配信の記録が終わった時に呼ぶ (flush のあと)。覚えていた前の数 (_saved) を手放す。
+
+        前は一度読んだルームの数を起動中ずっと覚えていて、1 日に配信した数百ルーム分 (json で 100MB 超) が
+        Python の中にたまり、夜にはメモリが 1GB を超えていた (2027-01-02 に memtrace と selfcheck で見た)。
+        同じルームがまた配信したら、ファイルから読み直す (書いたばかりの .json なので速い)。
+        """
+        with self._lock:
+            if room not in self._dirty:
+                self._saved.pop(room, None)
+
     def flush_due(self, room: str) -> None:
         """まだ書いていない数があり、前に書いてから FLUSH_EVERY 秒たっていれば書く (配信の最後の 1 分も残すため)。"""
         if room in self._dirty and self._clock() - self._flushed.get(room, 0) >= FLUSH_EVERY:
@@ -128,7 +139,8 @@ class CommentCounter:
             self._flushed[room] = now
             self._dirty.discard(room)
             current = {k[1]: dict(v) for k, v in self._lives.items() if k[0] == room}
-            for k in [k for k, v in self._lives.items() if k[0] == room and now - (v["last"] or now) > FORGET_AFTER]:
+            # ほかのルームの、終わって時間のたった配信も忘れる (そのルームがもう配信しないと、いつまでも残るため。2027-01-02)
+            for k in [k for k, v in self._lives.items() if now - (v["last"] or now) > FORGET_AFTER]:
                 self._lives.pop(k, None)
                 self._users.pop(k, None)
             saved = {x.get("live_id"): x for x in self._saved_lives(room)}

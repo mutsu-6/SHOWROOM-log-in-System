@@ -314,7 +314,11 @@ class RoomWatcher:
         if self.cfg.record_gifts:  # コメントの数 (配信の最後の分や、終わった時の分も書く)
             try:
                 comments = comment_counts.counter(self._state_dir)
-                comments.flush(self.key) if self._went_offline else comments.flush_due(self.key)
+                if self._went_offline:
+                    comments.flush(self.key)
+                    comments.done(self.key)
+                else:
+                    comments.flush_due(self.key)
             except Exception as e:  # noqa: BLE001
                 self.log.debug("コメントの数を書けません: %s", e)
         if prev is None or prev.is_live != self.status.is_live:
