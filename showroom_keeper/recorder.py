@@ -464,6 +464,7 @@ class GiftRecorder:
                             await self._save_stage(key, room_id, live_id)  # 配信の終わり (最後の順位)
                     with suppress(Exception):
                         comments.flush(key)
+                        comments.done(key)
             finally:
                 await connect_cm.__aexit__(None, None, None)
             log.info("記録終了: %s (ギフト %d 件)", info.get("room_name") or key, count)
