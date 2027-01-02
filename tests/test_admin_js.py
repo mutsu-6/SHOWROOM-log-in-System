@@ -20,6 +20,7 @@ def test_admin_script_parses(tmp_path):
     joined = "\n".join(scripts)
     assert 'timeZone: "Asia/Tokyo"' in joined and "period: thisYear()" in joined
     assert "/api/research/room_period" in joined and "data-rry" in joined
+    assert "/api/research/room_contributors" in joined and "data-rcy" in joined and "data-rcm" in joined
     for k, js in enumerate(scripts):
         f = tmp_path / f"admin{k}.js"
         f.write_text(js, encoding="utf-8")

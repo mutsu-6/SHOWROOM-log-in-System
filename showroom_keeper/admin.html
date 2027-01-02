@@ -3202,6 +3202,62 @@ $("#gp").addEventListener("click", async (ev) => {
 });
 
 
+/* ------------------------------------------------------------ ルームの年ごとの貢献者 */
+const roomContrib = { key: "", period: thisYear(), picked: false, data: null };
+async function loadRoomContrib(key, period) {
+  if (roomContrib.key !== key) { roomContrib.key = key; roomContrib.period = thisYear(); roomContrib.picked = false; roomContrib.data = null; }
+  if (period !== undefined) roomContrib.period = period;
+  const box = $("#rp-contrib");
+  if (!box) return;
+  const want = roomContrib.period || "all";
+  const q = want === "all" ? "year=all" : want.length === 4 ? `year=${encodeURIComponent(want)}` : `month=${encodeURIComponent(want)}`;
+  let d;
+  try { d = await api(`/api/research/room_contributors?room=${encodeURIComponent(key)}&${q}`); }
+  catch (e) { if ($("#rp-contrib")) $("#rp-contrib").innerHTML = errorHtml(e); return; }
+  if (page.name !== "room" || roomContrib.key !== key || !$("#rp-contrib")) return;
+  if (!roomContrib.picked) {
+    const years = (d.years || []).map(String);
+    if (want !== "all" && !years.includes(periodYear(want))) {
+      roomContrib.period = "all";
+      if (roomContrib.period !== want) return loadRoomContrib(key);
+    }
+  }
+  roomContrib.data = d;
+  $("#rp-contrib").innerHTML = roomContribHtml(d);
+}
+function roomContribHtml(d) {
+  if (!d.found) return "";
+  const period = roomContrib.period || "all";
+  const label = period === "all" ? "すべての期間" : period.length === 4 ? `${period}年` : `${period.slice(0, 4)}年${Number(period.slice(5))}月`;
+  let html = `<h3>年ごとの貢献者</h3>`;
+  html += periodFilters(d, period === "all" ? "" : period, "data-rcy", "data-rcm", "このルームの貢献ランキングのポイントを、終わった年で並べる");
+  if (!d.years.length) return html + `<div class="empty">このルームの貢献ランキングはまだありません。</div>`;
+  html += dataTable("rp-contrib", [
+    { label: "順位", num: true, value: (r) => r.rank, html: (r) => num(r.rank) },
+    { label: "ギフター", value: (r) => r.name, html: (r) => `${gifterLink(r.user_id, r.name)} <span class="uid uid-id">ID ${esc(r.user_id)}</span>`, cls: "name" },
+    { label: "この期間の pt", num: true, value: (r) => r.points, html: (r) => `<b>${num(r.points)}</b>` },
+    { label: "イベント", num: true, value: (r) => r.events, html: (r) => `${num(r.events)} 件` },
+  ], d.rows || [], { sort: 2, phone: [0, 1, 2], limit: 50, total: d.total, csvName: `${d.key}_貢献者_${label}`,
+    rowAttr: (r) => `class="clickable" data-go="#gifter/${esc(r.user_id)}"`,
+    empty: "この期間の貢献ポイントはまだありません",
+    note: `${period === "all" ? "終わったイベントすべて" : `${label}に終わったイベント`}で、このルームの貢献ランキング (上位 100 人) に出たポイントの多い順。ギフターの年・月の順位と同じく、イベントが終わった月で数えます。開催中のイベントは入れません` });
+  return html;
+}
+$("#rp").addEventListener("click", (ev) => {
+  const y = ev.target.closest("[data-rcy]");
+  if (y && roomContrib.key) {
+    roomContrib.picked = true;
+    const next = y.dataset.rcy === "all" ? "all" : y.dataset.rcy;
+    if (next !== roomContrib.period) { delete DT["rp-contrib"]; loadRoomContrib(roomContrib.key, next); }
+    return;
+  }
+  const m = ev.target.closest("[data-rcm]");
+  if (m && roomContrib.key) {
+    roomContrib.picked = true;
+    if (m.dataset.rcm !== roomContrib.period) { delete DT["rp-contrib"]; loadRoomContrib(roomContrib.key, m.dataset.rcm); }
+  }
+});
+
 /* ------------------------------------------------------------ ルーム (一覧) */
 const roomPeriod = { period: thisYear(), picked: false, data: null, q: "" };
 const roomPeriodRank = {};  // 年・月のルームの順位 ("" は選べる年と月だけ)
@@ -4091,6 +4147,7 @@ async function showRoom(key) {
       { label: "その人たちの pt", num: true, value: (o) => o.points, html: (o) => shortNum(o.points) },
     ], d.overlap, { sort: 1, csvName: `${d.key}_重なるルーム`, rowAttr: (o) => `class="clickable" data-go="#room/${esc(o.key || o.room_id)}"`, empty: "まだありません",
       note: `このルームの上位 300 人が、ほかに送っているルーム。${ago(d.parts_at)}に作った分 (リス活と、ギフターごとのルーム数も。貢献ランキングが入った時と 1 日 1 回、サーバーが暇な時に作り直します)` })}</div></div>`;
+  html += `<div id="rp-contrib">${loadingHtml("年ごとの貢献者を読み込んでいます…")}</div>`;
   html += `<h3>このルームに送っているギフター</h3>` + dataTable("rp-gifters", [
     { label: "ギフター", value: (g) => g.name, html: (g) => `${gifterLink(g.user_id, g.name)} <span class="uid uid-id">ID ${esc(g.user_id)}</span>`, cls: "name" },
     { label: "分かった pt", num: true, value: (g) => g.points, html: (g) => `<b>${num(g.points)}</b>` },
@@ -4113,6 +4170,7 @@ async function showRoom(key) {
   renderFollowerTrend(d.followers_daily || []);
   loadRoomDash(d.key);
   loadRoomPower(d.room_id, d.key);
+  loadRoomContrib(d.key);
   // イベントごとのポイント (終わったイベント、古い順に 60 件)。1 位は赤
   const done = d.events.filter((e) => e.end && e.state === "ended" && e.point).sort((a, b) => a.end - b.end).slice(-60);
   const chart = $("#rp-chart");

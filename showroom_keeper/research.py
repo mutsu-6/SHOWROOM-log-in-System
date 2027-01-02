@@ -1294,6 +1294,111 @@ def room_period_ranking(state_dir: Path, year: str | None = None, month: str | N
     return out
 
 
+_room_contrib_cache: dict[Any, tuple[float, dict[str, Any]]] = {}
+
+
+def _room_contrib_events(s: Store, room_id: int, now: float) -> list[tuple[int, str]]:
+    """このルームで貢献ランキングがあり、もう終わったイベント (event_id, 終わった月)。開催中と、終わりの無いものは入れない。"""
+    ends = {int(r["event_id"]): float(r["end"]) for r in s.all(
+        """SELECT re.event_id, e.end FROM room_events re JOIN events e ON e.event_id=re.event_id
+           WHERE re.room_id=? AND e.end IS NOT NULL AND e.end<=?""", (room_id, now))}
+    out = []
+    for eid in sorted(ends):
+        # 主キー (event_id, room_id) で、そのイベントにこのルームの貢献があるかだけ見る
+        if s.one("SELECT 1 FROM contributions WHERE event_id=? AND room_id=? AND point>0 LIMIT 1", (eid, room_id)):
+            out.append((eid, datetime.fromtimestamp(ends[eid], JST).strftime("%Y-%m")))
+    return out
+
+
+def room_contributor_ranking(state_dir: Path, room: Any, year: str | None = None, month: str | None = None,
+                             limit: int = PERIOD_LIMIT) -> dict[str, Any]:
+    """1 つのルームの貢献者を、年または月で出す。
+
+    点数は、そのルームの貢献ランキング (各イベントの上位 100 人) のポイントの合計。
+    ギフターの年・月の順位と同じく、イベントが終わった月 (日本時間) で数える。開催中のイベントは入れない。
+    年を選ぶとその年の合計、月を選ぶとその月だけ。period が all なら、終わったイベントのすべて。
+    年も月も all も無ければ、選べる年と月だけ返す。
+    """
+    ref = str(room or "").strip()
+    if not ref:
+        raise ValueError("ルームを指定してください")
+    if month:
+        if not _period_ok(month, True):
+            raise ValueError("月は 2026-12 のように指定してください")
+        year = None
+        period = month
+    elif year == "all":
+        year, period = None, "all"
+    elif year:
+        if not _period_ok(year, False):
+            raise ValueError("年は 2026 のように指定してください")
+        period = year
+    else:
+        period = None
+    limit = max(1, min(500, int(limit)))
+    key = (str(Path(state_dir).resolve()), ref, period, limit)
+    hit = _room_contrib_cache.get(key)
+    if hit and time.time() - hit[0] < PERIOD_TTL:
+        return hit[1]
+    now = time.time()
+    this = datetime.now(JST).strftime("%Y-%m")
+    with Store(state_dir) as s:
+        row = s.room(key=ref)
+        if row is None and ref.isdigit():
+            row = s.room(room_id=int(ref))
+        if row is None:
+            return {"found": False, "key": ref}
+        rid = int(row["room_id"])
+        events = [(eid, ym) for eid, ym in _room_contrib_events(s, rid, now) if ym <= this]
+        by_year: dict[str, list[str]] = {}
+        for _, ym in events:
+            by_year.setdefault(ym[:4], [])
+            if ym not in by_year[ym[:4]]:
+                by_year[ym[:4]].append(ym)
+        rows: list[dict[str, Any]] = []
+        total = 0
+        if period:
+            if period == "all":
+                chosen = [eid for eid, _ in events]
+            elif len(period) == 4:
+                chosen = [eid for eid, ym in events if ym.startswith(period)]
+            else:
+                chosen = [eid for eid, ym in events if ym == period]
+            totals: dict[int, list[int]] = {}
+            for eid in chosen:
+                # 貢献ランキングは主キーの先頭が event_id。ルームだけで絞ると表を全部読む
+                for r in s.all("""SELECT user_id, point FROM contributions
+                                  WHERE event_id=? AND room_id=? AND point>0""", (eid, rid)):
+                    cur = totals.setdefault(int(r["user_id"]), [0, 0])
+                    cur[0] += int(r["point"] or 0)
+                    cur[1] += 1
+            ranked = sorted(totals.items(), key=lambda kv: (-kv[1][0], kv[0]))
+            names: dict[int, str] = {}
+            for part in _chunks([uid for uid, _ in ranked]):
+                marks = ",".join("?" * len(part))
+                names.update({int(r["user_id"]): r["name"] or "" for r in s.all(
+                    f"SELECT user_id, name FROM users WHERE user_id IN ({marks})", part)})
+            kept = []
+            for uid, (points, n) in ranked:
+                name = names.get(uid) or ""
+                if name in LEFT_NAMES:
+                    continue
+                kept.append({"user_id": uid, "name": name or "(名前なし)", "points": points, "events": n})
+            total = len(kept)
+            rows = kept[:limit]
+            for i, item in enumerate(rows, 1):
+                item["rank"] = i
+        name = row["name"] or row["key"] or str(rid)
+        out = {"found": True, "room_id": rid, "key": row["key"] or str(rid), "name": name,
+               "years": [int(y) for y in sorted(by_year, reverse=True)],
+               "months": {y: sorted(ms) for y, ms in by_year.items()},
+               "period": period, "rows": rows, "total": total, "limit": limit, "at": time.time()}
+    if len(_room_contrib_cache) > 80:
+        _room_contrib_cache.clear()
+    _room_contrib_cache[key] = (time.time(), out)
+    return out
+
+
 def analyze(state_dir: Path, support: list[str], limit: int = 300, max_age: float = ANALYSIS_TTL) -> dict[str, Any]:
     """集めた情報をギフターとルームの両方から分析する。
 
